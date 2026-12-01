@@ -293,7 +293,7 @@ export function ClientProfilePage() {
         <KpiTile label="On-hire units" value={d.onHire.length} onClick={() => setTab('onhire')} />
         {/* Review 1.2: contract expiry and credit term on the summary, plus the cash bond (BR-14). */}
         <KpiTile label="Active contracts" value={d.contracts.filter((x) => x.status === 'Active').length} onClick={() => setTab('contracts')}
-          hint={[d.nextExpiry ? `${d.nextExpiry.status === 'Expired' ? 'Expired' : 'Expires'} ${formatDate(d.nextExpiry.expiryDate)}` : d.openEnded ? 'Open-ended (SPL)' : undefined, d.creditTermDays != null ? `${d.creditTermDays}-day term` : undefined].filter(Boolean).join(' · ') || undefined} />
+          hint={[d.nextActiveExpiry ? `${d.nextActiveExpiry.contractNo} expires ${formatDate(d.nextActiveExpiry.expiryDate)}` : d.openEnded ? 'Open-ended (SPL)' : undefined, d.creditTermDays != null ? `${d.creditTermDays}-day term` : undefined, d.expiredContracts ? `${d.expiredContracts} expired` : undefined].filter(Boolean).join(' · ') || undefined} />
         <KpiTile label="Cash bond" value={d.bondCount ? formatPhp(d.bondHeld) : 'None'} tone={!d.bondCount && d.contracts.some((x) => x.status === 'Active') ? 'warning' : 'default'} hint={d.bondCount ? `${d.bondCount} held · see Cash bonds` : d.contracts.some((x) => x.status === 'Active') ? 'Not recorded' : undefined} onClick={can('clients.cashbond') ? () => nav(`/cash-bonds`) : undefined} />
       </div>
       <Tabs className="mb-4" value={tab} onChange={setTab} items={[

@@ -170,7 +170,7 @@ export function buildSeed(): Db {
       chassis.push({
         chassisNo: `DW-${b}-${++n}`, chassisType: eq.code, plateNo: `${b.slice(0, 2)}${String.fromCharCode(65 + i)} ${1000 + n}`, branchCode: b, status: st,
         owner: (bi + i) % 10 < 7 ? 'DELWATER' : 'PARTNER-01', generalAssessment: st === 'Breakdown' ? 'Unroadworthy' : 'Roadworthy', standard: i % 3 ? 'DW' : 'Nakamura',
-        statusSince: ago(3 + ((bi + i) * 7) % 45), acquisitionDate: ago(900 + i * 30).slice(0, 10),
+        statusSince: ago(3 + ((bi + i) * 7) % 45), acquisitionDate: manilaDay(ago(900 + i * 30)),
       });
     }
   });
@@ -414,7 +414,7 @@ export function buildSeed(): Db {
   const countAgo: Record<string, number> = { 'WH-MNL': 12, 'WH-CEB': 38, 'WH-DVO': 25 };
   const stock: Db['stock'] = parts.flatMap((p, i) => ['WH-MNL', 'WH-CEB', ...(i < 6 ? ['WH-DVO'] : [])].map((wh, j) => {
     const qtyOnHand = wh === 'WH-DVO' ? (i * 7 + 4) % 15 : (i * 3 + j * 5 + 2) % 24;
-    return { partCode: p.partCode, warehouseCode: wh, qtyOnHand, lastPhysicalCount: Math.max(0, qtyOnHand + (countVar[`${p.partCode}@${wh}`] ?? 0)), lastCountDate: ago(countAgo[wh]).slice(0, 10),
+    return { partCode: p.partCode, warehouseCode: wh, qtyOnHand, lastPhysicalCount: Math.max(0, qtyOnHand + (countVar[`${p.partCode}@${wh}`] ?? 0)), lastCountDate: manilaDay(ago(countAgo[wh])),
       entityCode: p.partCode === 'PNT-PRIM' ? 'KNEX' : wh === 'WH-DVO' && p.category === 'Tires' ? 'NAK' : 'DBL' };
   }));
   parts.forEach((p, i) => { p.weightKg ??= [62, 0.05, 4.5, 38, 45, 1.2, 2.8, 6.5, 55, 4.2][i]; p.movementClass ??= (['Fast', 'Slow', 'Fast', 'Fast', 'Slow', 'Fast', 'Slow', 'Slow', 'Non-moving', 'Fast'] as const)[i]; });
@@ -481,7 +481,7 @@ export function buildSeed(): Db {
       { step: 2, label: 'Finance endorsement', roles: ['FINANCE_MANAGER'], decision: 'Pending' },
       { step: 3, label: 'VP final sign-off', roles: ['VP'], decision: 'Pending' }] }),
     // Cash bond withdrawal in progress (SCR-09 review: show the approval stages on the list).
-    wf({ id: 'WF-CBW-1', matrixCode: 'CASH_BOND_WITHDRAWAL', title: 'Cash bond withdrawal (EARLY — exception) — Visayas Freight Services', subjectType: 'cashbond', subjectId: 'CB-3', amount: 18880, requestedBy: 'AE.KONG', requestedAt: ago(2), currentStep: 1, steps: [
+    wf({ id: 'WF-CBW-1', matrixCode: 'CASH_BOND_WITHDRAWAL', title: 'Cash bond withdrawal (EARLY — exception) — Visayas Freight Services', subjectType: 'cashbond', subjectId: 'CB-3', amount: 20000, requestedBy: 'AE.KONG', requestedAt: ago(2), currentStep: 1, steps: [
       { step: 1, label: 'Credit & Collection', roles: ['CNC_OFFICER'], decision: 'Approved', decidedBy: 'CNC.OFF1', decidedAt: ago(1), comment: 'CNC.OFF1:CNC_OFFICER:No overdue balance; early exception supported|' },
       { step: 2, label: 'Finance', roles: ['FINANCE_MANAGER'], decision: 'Pending', dueAt: ahead(1) },
       { step: 3, label: 'Accounting', roles: ['ACCOUNTING'], decision: 'Pending' },
@@ -537,30 +537,30 @@ export function buildSeed(): Db {
 
   // ── SCR-36 / SCR-37 billing examples: PR → Treasury clearance → OR, bounced / cancelled / provisional receipts; memos in every state.
   const billRc = (r: Partial<Db['receipts'][number]> & Pick<Db['receipts'][number], 'receiptNo' | 'clientCode' | 'amount' | 'method'>): Db['receipts'][number] => ({
-    type: 'PR', date: ago(5).slice(0, 10), applications: [], unapplied: 0, by: 'ACCTG', status: 'Provisional', createdAt: ago(5), tin: clients.find((c) => c.clientCode === r.clientCode)?.tin, ...r,
+    type: 'PR', date: manilaDay(ago(5)), applications: [], unapplied: 0, by: 'ACCTG', status: 'Provisional', createdAt: ago(5), tin: clients.find((c) => c.clientCode === r.clientCode)?.tin, ...r,
   });
   const billingReceipts: Db['receipts'] = [
-    billRc({ receiptNo: 'PR-MNL-00000455', clientCode: 'C-00230', amount: 30000, method: 'Check', checkNo: '0081234', bank: 'BPI', checkDate: ahead(3).slice(0, 10), pdc: true, depositStatus: 'Not deposited', date: ago(1).slice(0, 10), createdAt: ago(1),
+    billRc({ receiptNo: 'PR-MNL-00000455', clientCode: 'C-00230', amount: 30000, method: 'Check', checkNo: '0081234', bank: 'BPI', checkDate: manilaDay(ahead(3)), pdc: true, depositStatus: 'Not deposited', date: manilaDay(ago(1)), createdAt: ago(1),
       reference: 'BPI 0081234', applications: [{ invoiceNo: 'INV-MNL-00001120', amount: 30000 }], notes: 'Post-dated check received at Manila cashier; deposit on check date.',
       // Staff review 1.2: check scan and the recording step in the history.
       attachments: ['check-BPI-0081234.jpg'], history: [{ at: ago(1), by: 'ACCTG', action: 'PR recorded', note: 'Post-dated check — deposit on the check date, then Treasury clearance' }] }),
     // Staff review 1.2: receipt numbers follow the dates received (one shared counter for PR and OR, all branches): 447 bounced (16 d), 448 cancelled (9 d), 449 → OR 450 (6 d).
-    billRc({ receiptNo: 'PR-MNL-00000449', orNo: 'OR-MNL-00000450', type: 'OR', status: 'OR Issued', clientCode: 'C-00123', amount: 20000, method: 'Check', checkNo: '004512', bank: 'BDO', checkDate: ago(6).slice(0, 10), depositStatus: 'Cleared', reference: 'BDO 004512',
-      date: ago(6).slice(0, 10), createdAt: ago(6), clearedAt: ago(5).slice(0, 10), clearedBy: 'TREAS', orIssuedAt: ago(5), applications: [{ invoiceNo: 'INV-MNL-00001102', amount: 20000 }],
-      depositDate: ago(6).slice(0, 10), depositSlipNo: 'DS-MNL-061108', depositAccount: 'BDO current account ••••3456', depositedBy: 'ACCTG',
+    billRc({ receiptNo: 'PR-MNL-00000449', orNo: 'OR-MNL-00000450', type: 'OR', status: 'OR Issued', clientCode: 'C-00123', amount: 20000, method: 'Check', checkNo: '004512', bank: 'BDO', checkDate: manilaDay(ago(6)), depositStatus: 'Cleared', reference: 'BDO 004512',
+      date: manilaDay(ago(6)), createdAt: ago(6), clearedAt: manilaDay(ago(5)), clearedBy: 'TREAS', orIssuedAt: ago(5), applications: [{ invoiceNo: 'INV-MNL-00001102', amount: 20000 }],
+      depositDate: manilaDay(ago(6)), depositSlipNo: 'DS-MNL-061108', depositAccount: 'BDO current account ••••3456', depositedBy: 'ACCTG',
       history: [{ at: ago(6), by: 'ACCTG', action: 'PR recorded' }, { at: ago(5.9), by: 'ACCTG', action: 'Check deposited', note: 'slip DS-MNL-061108 · BDO current account ••••3456' }, { at: ago(5), by: 'TREAS', action: 'Clearance confirmed — OR-MNL-00000450 issued' }] }),
-    billRc({ receiptNo: 'PR-CEB-00000451', orNo: 'OR-CEB-00000452', type: 'OR', status: 'OR Issued', clientCode: 'C-00201', amount: 43120, method: 'Bank Transfer', bank: 'Metrobank', reference: 'MBTC-TRF-88120', date: ago(4).slice(0, 10), createdAt: ago(4),
-      clearedAt: ago(3).slice(0, 10), clearedBy: 'TREAS', orIssuedAt: ago(3), depositStatus: 'Cleared', applications: [{ invoiceNo: 'INV-CEB-00000310', amount: 43120 }], history: [{ at: ago(4), by: 'ACCTG', action: 'PR recorded' }, { at: ago(3), by: 'TREAS', action: 'Clearance confirmed — OR-CEB-00000452 issued' }] }),
-    billRc({ receiptNo: 'PR-BTG-00000441', orNo: 'OR-BTG-00000442', type: 'OR', status: 'OR Issued', clientCode: 'C-00215', amount: 30000, method: 'Check', checkNo: '220019', bank: 'Landbank', checkDate: ago(30).slice(0, 10), reference: 'LBP 220019',
-      date: ago(30).slice(0, 10), createdAt: ago(30), clearedAt: ago(27).slice(0, 10), clearedBy: 'TREAS', orIssuedAt: ago(27), depositStatus: 'Cleared', applications: [{ invoiceNo: 'INV-BTG-00000122', amount: 30000 }],
-      depositDate: ago(29).slice(0, 10), depositSlipNo: 'DS-BTG-101402', depositAccount: 'Landbank savings ••••7702', depositedBy: 'ACCTG' }),
-    billRc({ receiptNo: 'PR-MNL-00000447', status: 'Bounced', clientCode: 'C-00188', amount: 50000, method: 'Check', checkNo: '0012077', bank: 'RCBC', checkDate: ago(16).slice(0, 10), depositStatus: 'Returned', reference: 'RCBC 0012077',
+    billRc({ receiptNo: 'PR-CEB-00000451', orNo: 'OR-CEB-00000452', type: 'OR', status: 'OR Issued', clientCode: 'C-00201', amount: 43120, method: 'Bank Transfer', bank: 'Metrobank', reference: 'MBTC-TRF-88120', date: manilaDay(ago(4)), createdAt: ago(4),
+      clearedAt: manilaDay(ago(3)), clearedBy: 'TREAS', orIssuedAt: ago(3), depositStatus: 'Cleared', applications: [{ invoiceNo: 'INV-CEB-00000310', amount: 43120 }], history: [{ at: ago(4), by: 'ACCTG', action: 'PR recorded' }, { at: ago(3), by: 'TREAS', action: 'Clearance confirmed — OR-CEB-00000452 issued' }] }),
+    billRc({ receiptNo: 'PR-BTG-00000441', orNo: 'OR-BTG-00000442', type: 'OR', status: 'OR Issued', clientCode: 'C-00215', amount: 30000, method: 'Check', checkNo: '220019', bank: 'Landbank', checkDate: manilaDay(ago(30)), reference: 'LBP 220019',
+      date: manilaDay(ago(30)), createdAt: ago(30), clearedAt: manilaDay(ago(27)), clearedBy: 'TREAS', orIssuedAt: ago(27), depositStatus: 'Cleared', applications: [{ invoiceNo: 'INV-BTG-00000122', amount: 30000 }],
+      depositDate: manilaDay(ago(29)), depositSlipNo: 'DS-BTG-101402', depositAccount: 'Landbank savings ••••7702', depositedBy: 'ACCTG' }),
+    billRc({ receiptNo: 'PR-MNL-00000447', status: 'Bounced', clientCode: 'C-00188', amount: 50000, method: 'Check', checkNo: '0012077', bank: 'RCBC', checkDate: manilaDay(ago(16)), depositStatus: 'Returned', reference: 'RCBC 0012077',
       // Review 1.1: bounce dated 13 days ago so its penalty DM-000037 precedes the Park & Fix DM-000039 (numbers follow creation order).
-      date: ago(16).slice(0, 10), createdAt: ago(16), applications: [{ invoiceNo: 'INV-MNL-00001068', amount: 50000 }], penaltyMemoNo: 'DM-000037', notes: 'Returned DAIF by RCBC; client informed by C&C.',
-      depositDate: ago(16).slice(0, 10), depositSlipNo: 'DS-MNL-102601', depositAccount: 'BDO current account ••••3456', depositedBy: 'ACCTG',
+      date: manilaDay(ago(16)), createdAt: ago(16), applications: [{ invoiceNo: 'INV-MNL-00001068', amount: 50000 }], penaltyMemoNo: 'DM-000037', notes: 'Returned DAIF by RCBC; client informed by C&C.',
+      depositDate: manilaDay(ago(16)), depositSlipNo: 'DS-MNL-102601', depositAccount: 'BDO current account ••••3456', depositedBy: 'ACCTG',
       bounceReason: 'Returned DAIF (drawn against insufficient funds)', bouncedBy: 'TREAS', bouncedAt: ago(13),
       history: [{ at: ago(16), by: 'ACCTG', action: 'PR recorded' }, { at: ago(13), by: 'TREAS', action: 'Bounced — check returned DAIF', note: 'Dishonoured-check penalty DM-000037 raised' }] }),
-    billRc({ receiptNo: 'PR-MNL-00000448', status: 'Cancelled', clientCode: 'C-00123', amount: 5000, method: 'Cash', date: ago(9).slice(0, 10), createdAt: ago(9), cancelledAt: ago(9), unapplied: 5000, cancelReason: 'Encoded under the wrong client — re-issued under Metro Container Lines', cancelledBy: 'ACCTG',
+    billRc({ receiptNo: 'PR-MNL-00000448', status: 'Cancelled', clientCode: 'C-00123', amount: 5000, method: 'Cash', date: manilaDay(ago(9)), createdAt: ago(9), cancelledAt: ago(9), unapplied: 5000, cancelReason: 'Encoded under the wrong client — re-issued under Metro Container Lines', cancelledBy: 'ACCTG',
       history: [{ at: ago(9), by: 'ACCTG', action: 'PR recorded' }, { at: ago(9), by: 'ACCTG', action: 'Cancelled', note: 'Encoded under the wrong client' }] }),
   ];
   const billStep = (label: string, roles: RoleCode[], decision: 'Pending' | 'Approved' | 'Rejected', by?: string, at?: string, comment?: string) => ({ step: 0, label, roles, decision, decidedBy: by, decidedAt: at, comment: by ? `${by}:${roles[0]}:${comment ?? ''}|` : undefined });
@@ -608,7 +608,9 @@ export function buildSeed(): Db {
       step(1, 'Credit & Collection', 'CNC_OFFICER', 'CNC.OFF1', done > 0 ? ago(start - 1) : undefined, 'Balances checked'), step(2, 'Finance', 'FINANCE_MANAGER', 'FINMGR', done > 1 ? ago(start - 2) : undefined, 'Endorsed'),
       step(3, 'Accounting', 'ACCOUNTING', 'ACCTG', done > 2 ? ago(start - 3) : undefined, 'Refundable amount verified against the ledger'), step(4, 'Admin', 'SYS_ADMIN', 'ADMIN', done > 3 ? ago(start - 4) : undefined, 'Approved')];
     const w = (id: string, bondId: string, client: string, amount: number, requestedAt: string, steps: ReturnType<typeof chain>, status: 'Pending' | 'Approved') => ({ id, matrixCode: 'CASH_BOND_WITHDRAWAL', title: `Cash bond withdrawal — ${client}`, subjectType: 'cashbond', subjectId: bondId, amount,
-      requestedBy: 'AE.KONG', requestedAt, status, currentStep: steps.filter((s) => s.decision === 'Approved').length, steps: steps.map((s, i) => (i === steps.filter((x) => x.decision === 'Approved').length && status === 'Pending' ? { ...s, dueAt: ahead(1) } : s)) });
+      // Design review 25-Nov (D01): the open step is due 48 h (global timer; no cash-bond timer of its own) after it STARTED —
+      // when the previous step was decided, or when the request was made for step 1 — not "tomorrow".
+      requestedBy: 'AE.KONG', requestedAt, status, currentStep: steps.filter((s) => s.decision === 'Approved').length, steps: steps.map((s, i) => (i === steps.filter((x) => x.decision === 'Approved').length && status === 'Pending' ? { ...s, dueAt: addHours((i > 0 ? steps[i - 1].decidedAt : undefined) ?? requestedAt, 48) } : s)) });
     workflows.push(
       { ...w('WF-CBW-6', 'CB-6', 'ABC Logistics Inc.', 15000, ago(238), chain(238, 4), 'Approved'), requestedBy: 'AE.JREYES' },
       w('WF-CBW-8', 'CB-8', 'Visayas Freight Services', 8880, ago(6), chain(6, 3), 'Pending'), // Pending Admin
@@ -616,7 +618,7 @@ export function buildSeed(): Db {
   }
   // Staff UI changes V1.4 (row 34, RM-002): a chargeable job order fully closed — JO-MNL-000440 on DW-MNL-1005 (Visayas). Repairs closed
   // per system with before / after photos, Closed by R&M, then "Closed by EIR Out" when the unit left on GP-MNL-000902 (EIR-MNL-000202).
-  // DM-000030 bills the final parts + labor (+ input VAT) and was settled from the e-wallet; the top-up that funded it nets to zero, so the
+  // DM-000030 bills the final parts + labor (+ 12% output VAT, inside the amount) and was settled from the e-wallet; the top-up that funded it nets to zero, so the
   // Visayas wallet balance (₱45,000) is unchanged.
   const extraJos: JobOrder[] = [];
   const extraEwt: Db['ewalletTxns'] = [];
@@ -635,8 +637,8 @@ export function buildSeed(): Db {
           { at: ago(46), by: 'BG.MNL', status: 'Ongoing', note: 'Work started' }, { at: addHours(closed, -3), by: 'BG.MNL', status: 'Ongoing', note: 'Brakes repair closed' }, { at: addHours(closed, -1), by: 'BG.MNL', status: 'Ongoing', note: 'Electrical repair closed' },
           { at: closed, by: 'BG.MNL', status: 'Closed by R&M', note: 'After-repair photos attached' }, { at: gp5.actualEventAt, by: gp5.encodedBy, status: 'Closed by EIR Out', note: `Departed on ${gp5.gatePassNo} · ${gp5.eirNo}` }] });
       billingMemos.push({ memoNo: 'DM-000030', type: 'Debit', clientCode: 'C-00201', referenceType: 'Job Order', referenceId: 'JO-MNL-000440', joNo: 'JO-MNL-000440', amount,
-        reason: `Chargeable repair JO-MNL-000440 (closed) — parts ₱4,750.00 + labor ₱475.00 + 12% input VAT ₱${inputTax.toLocaleString('en-PH', { minimumFractionDigits: 2 })}; deducted from the e-wallet`, category: 'Repair cost', status: 'Posted',
-        createdAt: addHours(closed, 4), createdBy: 'ACCTG', source: 'Manual', evidence: ['JO-MNL-000440-accomplishment-report.pdf'], breakdown: { labor: 475, parts: 4750, travel: 0, service: 0, inputTax }, approvalChain: ['Finance Manager'], vatTreatment: 'VAT-exclusive' });
+        reason: `Chargeable repair JO-MNL-000440 (closed) — parts ₱4,750.00 + labor ₱475.00 + 12% output VAT ₱${inputTax.toLocaleString('en-PH', { minimumFractionDigits: 2 })} = total (VAT-inclusive); deducted from the e-wallet`, category: 'Repair cost', status: 'Posted',
+        createdAt: addHours(closed, 4), createdBy: 'ACCTG', source: 'Manual', evidence: ['JO-MNL-000440-accomplishment-report.pdf'], breakdown: { labor: 475, parts: 4750, travel: 0, service: 0, inputTax }, approvalChain: ['Finance Manager'], vatTreatment: 'VAT-inclusive' }); // D20: VAT ₱627 is inside ₱5,852
       extraEwt.push({ id: 'EWT-7A', clientCode: 'C-00201', at: ago(47), type: 'Replenishment', amount, balanceAfter: 45000 + amount, referenceType: 'Top-up', referenceId: 'OR-CEB-00000041', receiptNo: 'OR-CEB-00000041', treasuryRef: 'TRS-2026-0163', category: 'Top-up', by: 'ACCTG', reason: 'Top-up to cover the chargeable repair JO-MNL-000440' },
         { id: 'EWT-7B', clientCode: 'C-00201', at: addHours(closed, 5), type: 'Deduction', amount: -amount, balanceAfter: 45000, referenceType: 'Debit Memo', referenceId: 'DM-000030', category: 'Repair', by: 'system' });
     }
@@ -644,17 +646,18 @@ export function buildSeed(): Db {
   // Staff UI changes V1.4 (row 54): a completed PARK & REPAIR example (PF-3). Its job order JO-MNL-000505 is closed with actual parts + labor;
   // the park-out bill carries handling, repair, parking and VAT, and DM-000042 matches it to the centavo.
   const pf3Jo: JobOrder = { joNo: 'JO-MNL-000505', chassisNo: 'VFS-TRL-0311', branchCode: 'MNL', source: 'Spot Repair', sourceRef: 'PF-3', categories: ['Brakes', 'Electrical'],
-    notes: 'Park & Fix repair for client-owned trailer VFS-TRL-0311 (Visayas Freight Services). Chargeable to client. Scope: replace brake lining set and one tail lamp.', workers: ['Laborer B'], status: 'Closed by R&M', isMajor: false,
+    notes: 'Park & Fix repair for client-owned trailer VFS-TRL-0311 (Visayas Freight Services). Chargeable to client. Scope: replace brake lining set and one tail lamp.', workers: ['Laborer B'], status: 'Closed by Park-out', isMajor: false,
+    parkOut: { parkFixId: 'PF-3', receiptNo: 'PFR-OUT-000005', at: ago(0.3) }, // D30f: the trailer was parked out, which closed the JO
     chargeable: true, chargeClientCode: 'C-00201', estimatedCost: 5000, photos: ['pf3-brake-before.jpg'], afterPhotos: ['pf3-brake-after.jpg'], priority: 'Normal',
     bom: [{ partCode: 'BRK-PAD', description: 'Brake lining set', qty: 1, unitCost: 3800 }, { partCode: 'ELC-LAMP', description: 'Tail lamp assembly', qty: 1, unitCost: 950 }],
     labor: [{ worker: 'Laborer B', hours: 4, rate: 95, date: manilaDay(ago(1)), shift: 'Afternoon' }],
     systemsClosed: [{ system: 'Brakes', at: ago(0.9), by: 'BG.MNL' }, { system: 'Electrical', at: ago(0.85), by: 'BG.MNL' }],
     createdAt: ago(3), createdBy: 'BG.MNL', approvedBy: 'BG.MNL', confirmedBy: 'DYM.MNL', closedAt: ago(0.8),
-    history: [{ at: ago(3), by: 'BG.MNL', status: 'Draft', note: 'Created from Park & Fix PF-3' }, { at: ago(2.9), by: 'BG.MNL', status: 'Approved' }, { at: ago(2.8), by: 'DYM.MNL', status: 'Confirmed' }, { at: ago(1.2), by: 'BG.MNL', status: 'Ongoing', note: 'Work started' }, { at: ago(0.8), by: 'BG.MNL', status: 'Closed by R&M', note: 'After-repair photo attached' }] };
+    history: [{ at: ago(3), by: 'BG.MNL', status: 'Draft', note: 'Created from Park & Fix PF-3' }, { at: ago(2.9), by: 'BG.MNL', status: 'Approved' }, { at: ago(2.8), by: 'DYM.MNL', status: 'Confirmed' }, { at: ago(1.2), by: 'BG.MNL', status: 'Ongoing', note: 'Work started' }, { at: ago(0.8), by: 'BG.MNL', status: 'Closed by R&M', note: 'After-repair photo attached' }, { at: ago(0.3), by: 'BG.MNL', status: 'Closed by Park-out', note: 'Trailer parked out on PFR-OUT-000005' }] };
   extraJos.push(pf3Jo);
   const pf3Charges = { handling: 500, repair: 5130, park: 1050, net: 5964.29, vat: 715.71, total: 6680, interimBilled: 0, due: 6680, vatBasis: 'inclusive' as const, repairSource: 'Actual cost of JO-MNL-000505 (parts + labor, Closed by R&M)' };
   billingMemos.push({ memoNo: 'DM-000042', type: 'Debit', clientCode: 'C-00201', referenceType: 'Park & Fix', referenceId: 'PF-3', joNo: 'JO-MNL-000505', amount: 6680,
-    reason: 'Park & Fix VFS-TRL-0311 (Park & Repair) — handling ₱500.00 + repair ₱5,130.00 + park 3 day(s) × ₱350 = ₱1,050.00; VAT inclusive ₱715.71; total ₱6,680.00 (DBL-ALO-005)', status: 'Posted', createdAt: ago(0.3) });
+    reason: 'Park & Fix VFS-TRL-0311 (Park & Repair) — handling ₱500.00 + repair ₱5,130.00 + park 3 day(s) × ₱350 = ₱1,050.00; VAT inclusive ₱715.71; total ₱6,680.00 (DBL-ALO-005)', status: 'Posted', createdAt: ago(0.3), vatTreatment: 'VAT-inclusive' }); // D20
   // Staff UI changes V1.4 (row 19): a FULLY APPROVED late-encoding Credit Memo example (LE-00097) — Visayas unit DW-LAG-1022, gate pass
   // encoded 10 days late. DYM then Treasury approved CM-000005; the held line was released to INV-CEB-00000302, which the client paid
   // (OR-CEB-00000301), so AR / aging totals do not change. The gate pass and the unit's status date now use the actual gate-out.
@@ -672,7 +675,7 @@ export function buildSeed(): Db {
       (ev.history ??= []).push({ at: trsAt, by: 'system', action: 'Held lines released', note: 'CM-000005 approved (BR-05)' });
       invoices.push(ev);
       billingReceipts.push(billRc({ receiptNo: 'PR-CEB-00000300', orNo: 'OR-CEB-00000301', type: 'OR', status: 'OR Issued', clientCode: 'C-00201', amount: ev.total, method: 'Bank Transfer', bank: 'Metrobank', reference: 'MBTC-TRF-87011',
-        date: addDays(ev.issuedAt, 3).slice(0, 10), createdAt: addDays(ev.issuedAt, 3), depositStatus: 'Cleared', applications: [{ invoiceNo: ev.invoiceNo, amount: ev.total }] }));
+        date: manilaDay(addDays(ev.issuedAt, 3)), createdAt: addDays(ev.issuedAt, 3), depositStatus: 'Cleared', applications: [{ invoiceNo: ev.invoiceNo, amount: ev.total }] }));
       workflows.push({ id: 'WF-LE-0', matrixCode: 'LATE_ENCODING_CM', title: `Late encoding 10 days — ${lgp.gatePassNo}`, subjectType: 'gatepass', subjectId: lgp.gatePassNo, requestedBy: 'BG.MNL', requestedAt: recorded, branchCode: lgp.branchCode, status: 'Approved', currentStep: 2, steps: [
         { step: 1, label: 'Deputy Yard Manager', roles: ['DYM'], decision: 'Approved', decidedBy: 'DYM.MNL', decidedAt: dymAt, dueAt: addHours(recorded, 48), comment: 'DYM.MNL:DYM:Paper gate pass and guard logbook verified|' },
         { step: 2, label: 'Treasury', roles: ['TREASURY'], decision: 'Approved', decidedBy: 'TREAS', decidedAt: trsAt, dueAt: addHours(dymAt, 48), comment: 'TREAS:TREASURY:Billing correction accepted|' }] });
@@ -711,7 +714,7 @@ export function buildSeed(): Db {
     rule('N20', 'payment.applied', 'Payment application alert', ['CNC_OFFICER', 'SALES_DIRECTOR'], 'DBL-NOT-004', { includeClient: true, channels: ['Email'] }),
     rule('N21', 'invoice.overdue', 'Overdue balance alert', ['SALES_DIRECTOR', 'OPS_MANAGER', 'CNC_OFFICER'], 'DBL-NOT-004', { includeClient: true }),
     rule('N22', 'collection.reminder', 'SOA summary / payment reminders', ['CNC_OFFICER'], 'DBL-CNC-003…006', { includeClient: true, channels: ['Email'] }),
-    rule('N23', 'hold_lift.escalated', 'Hold-to-Active escalation', ['FINANCE_MANAGER', 'CNC_MANAGER', 'EXEC_OFFICER'], 'DBL-NOT-004', { channels: ['Email', 'In-App'] }),
+    rule('N23', 'hold_lift.escalated', 'Hold lift escalation', ['FINANCE_MANAGER', 'CNC_MANAGER', 'EXEC_OFFICER'], 'DBL-NOT-004', { channels: ['Email', 'In-App'] }),
     rule('N24', 'ewallet.movement', 'E-wallet deduction / replenishment / below minimum', ['OPS_MANAGER', 'CNC_OFFICER'], 'DBL-EWL-004', { includeAe: true, includeClient: true }),
     rule('N25', 'registration.expiring_90_30', 'Registration expiring in 90 / 30 days', ['REGULATORY', 'ACCOUNTING'], 'DBL-REG-003', { channels: ['Email', 'In-App'] }),
     rule('N26', 'registration.expiring_14', 'Registration expiring in 14 days', ['OPS_MANAGER', 'SALES_DIRECTOR'], 'DBL-REG-003'),
@@ -737,6 +740,9 @@ export function buildSeed(): Db {
   {
     const SYS: RepairCategory[][] = [['Suspension', 'Brakes'], ['Mechanical'], ['Tires'], ['Electrical', 'Mechanical'], ['Brakes'], ['Painting'], ['Tires', 'Suspension'], ['Electrical'], ['Mechanical', 'Brakes'], ['Suspension']];
     const crew: Record<string, string> = { CAV: 'Laborer D', BTG: 'Laborer E', SUB: 'Laborer F', CEB: 'Laborer G', CDO: 'Laborer H', DVO: 'Laborer J' };
+    const PART_FOR: Record<string, JobOrder['bom'][number]> = { Suspension: { partCode: 'SUS-LEAF', description: 'Leaf spring assembly', qty: 1, unitCost: 9800 }, Brakes: { partCode: 'BRK-PAD', description: 'Brake lining set', qty: 1, unitCost: 3800 },
+      Mechanical: { partCode: 'MEC-KING', description: 'King pin', qty: 1, unitCost: 5600 }, Tires: { partCode: 'TIR-VALVE', description: 'Tire valve stem', qty: 2, unitCost: 120 }, Electrical: { partCode: 'ELC-LAMP', description: 'Tail lamp assembly', qty: 1, unitCost: 950 },
+      Painting: { partCode: 'PNT-PRIM', description: 'Primer paint (gal)', qty: 2, unitCost: 1350 } };
     const units = chassis.filter((c) => (c.status === 'Breakdown' || c.status === 'In Repair') && c !== breakdown && c !== inRepair);
     const drafts = units.map((c, k) => {
       const done = !c.yardCategory; // no override = TQS (repair finished)
@@ -748,7 +754,9 @@ export function buildSeed(): Db {
       return { c, createdAt, jo: {
         chassisNo: c.chassisNo, branchCode: c.branchCode, source: (c.status === 'Breakdown' ? 'Gate In' : 'Scheduled') as JobOrder['source'], categories: SYS[k % SYS.length],
         notes: done ? 'Repairs completed; awaiting quality sign-off to Available.' : major ? 'Major parts / chassis-legal issue — escalated to the Deputy Yard Manager.' : c.status === 'Breakdown' ? 'Unroadworthy at gate-in inspection; repair scope to be approved.' : 'Repair in progress.',
-        workers: [worker], status, isMajor: major, chargeable: false, bom: [],
+        // Design review 25-Nov (D27): a JO closed by R&M carries the parts it used (one per repair system); Draft JOs have no crew yet.
+        workers: status === 'Draft' ? [] : [worker], status, isMajor: major, chargeable: false,
+        bom: done ? SYS[k % SYS.length].map((sys) => PART_FOR[sys]) : [],
         labor: worked ? [{ worker, hours: 4 + (k % 3), rate: k % 2 ? 110 : 95, date: manilaDay(ago(done ? 2 : 1)), shift: (['Morning', 'Afternoon', 'Evening'] as const)[k % 3] }] : [],
         // Review 1.2: Cebu JOs are raised and approved by the Cebu Branch Generalist; other branches have no own BG demo user yet.
         createdAt, createdBy: c.branchCode === 'CEB' ? 'BG.CEB' : 'BG.MNL', approvedBy: status === 'Draft' ? undefined : c.branchCode === 'CEB' ? 'BG.CEB' : 'BG.MNL', confirmedBy: status === 'Draft' ? undefined : 'DYM.MNL', closedAt: done ? ago(1 + (k % 2)) : undefined,
@@ -768,35 +776,47 @@ export function buildSeed(): Db {
         natureOfBusiness: 'Trucking — container haulage for forwarders, Pasig and Port Area', owners: 'Rico Dela Paz (President)', requestedLimit: 500000, requestedTermDays: 30, expectedUnits: 6, requestedTypes: ['LTL'] }, workflowId: 'WF-ACC-1', submittedAt: ago(3), submittedBy: 'AE.JREYES',
         documents: [{ id: 'AD-1', kind: 'SEC / DTI certificate', fileName: 'northstar-sec-cert.pdf', at: ago(3), by: 'AE.JREYES' }, { id: 'AD-2', kind: 'Bank certificate', fileName: 'northstar-bpi-cert.pdf', at: ago(3), by: 'AE.JREYES' }],
         log: [{ at: ago(3), by: 'AE.JREYES', action: 'Resubmitted after rejection' }] },
-      { id: 'ACC-R', clientCode: 'C-00244', status: 'Rejected', bici: { yearsInOperation: 6, secReg: 'CS2019-00123', tin: '123-456-789-000', creditScore: 61, grade: 'C', result: 'Recommend', reasoning: 'Acceptable trade references; bank reference pending' }, workflowId: 'WF-ACC-R', submittedAt: addHours(ago(14), -5.3), submittedBy: 'AE.JREYES',
+      { id: 'ACC-R', clientCode: 'C-00244', status: 'Rejected', bici: { yearsInOperation: 6, secReg: 'CS2019-00123', tin: '123-456-789-000', creditScore: 61, grade: 'C', result: 'Recommend', reasoning: 'Acceptable trade references; bank reference pending' }, workflowId: 'WF-ACC-R', submittedAt: ago(14), submittedBy: 'AE.JREYES',
         log: [{ at: ago(14), by: 'AE.JREYES', action: 'Submitted for accreditation' }, { at: ago(12), by: 'CNC.OFF1', action: 'C&C investigation (BICI): Approved — Recommend with conditions' }, { at: ago(10), by: 'FINMGR', action: 'Finance endorsement: Rejected — Bank reference not verifiable' }] },
-      { id: 'ACC-0', clientCode: 'C-00230', status: 'Approved', bici: { yearsInOperation: 12, secReg: 'CS2008-00456', tin: '222-333-444-000', creditScore: 82, grade: 'A', recommendedTermDays: 30, recommendedLimit: 1500000, result: 'Recommend', reasoning: 'Clean trade and bank references' }, workflowId: 'WF-ACC-0', submittedAt: addHours(ago(408), 2.6), submittedBy: 'AE.JREYES',
-        activation: { allowLt: true, allowSt: true, allowOnline: true, allowSpecial: true, allowRescue: true, cwsBranchAccess: ['MNL', 'NVL', 'CAV'], creditLimit: 1500000, creditTermDays: 30, signOffDate: ago(405).slice(0, 10) } },
+      // Design review 25-Nov (D14): the references the reasoning relies on, the supporting documents and the approval trail.
+      { id: 'ACC-0', clientCode: 'C-00230', status: 'Approved', bici: { yearsInOperation: 12, secReg: 'CS2008-00456', tin: '222-333-444-000', creditScore: 82, grade: 'A', recommendedTermDays: 30, recommendedLimit: 1500000, result: 'Recommend', reasoning: 'Clean trade and bank references',
+        tradeReferences: 'Asia Shipping Agencies (8 years, pays within terms); Port Logistics Corp. (5 years, no disputes)', bankReferences: 'BDO Ortigas — satisfactory account, average balance in the high six figures (bank certificate attached)',
+        natureOfBusiness: 'Container line agency and haulage, Manila and Cavite', owners: 'Metro Holdings Inc. (parent)', requestedLimit: 1500000, requestedTermDays: 30, expectedUnits: 10, requestedTypes: ['LTL'] },
+        documents: [{ id: 'AD-M1', kind: 'SEC / DTI certificate', fileName: 'metro-sec-cert.pdf', at: ago(408), by: 'AE.JREYES' }, { id: 'AD-M2', kind: 'Bank certificate', fileName: 'metro-bdo-cert.pdf', at: ago(408), by: 'AE.JREYES' },
+          { id: 'AD-M3', kind: 'Trade reference letters', fileName: 'metro-trade-refs.pdf', at: ago(407.5), by: 'CNC.OFF1' }],
+        log: [{ at: ago(408), by: 'AE.JREYES', action: 'Submitted for accreditation' }, { at: ago(407), by: 'CNC.OFF1', action: 'C&C investigation (BICI): Approved — Recommend, score 82 (A)' },
+          { at: ago(406), by: 'FINMGR', action: 'Finance endorsement: Approved — ₱1.5M limit' }, { at: ago(405), by: 'VP', action: 'VP final sign-off: Approved — client Active' }],
+        workflowId: 'WF-ACC-0', submittedAt: ago(408), submittedBy: 'AE.JREYES',
+        activation: { allowLt: true, allowSt: true, allowOnline: true, allowSpecial: true, allowRescue: true, cwsBranchAccess: ['MNL', 'NVL', 'CAV'], creditLimit: 1500000, creditTermDays: 30, signOffDate: manilaDay(ago(405)) } },
     ],
     contracts,
     cashBonds: [
       // Staff UI changes V1.4 (rows 44–46): one bond at each final withdrawal stage, on ended contracts.
-      { id: 'CB-6', clientCode: 'C-00123', contractNo: 'QLP-2025-0019', amount: 15000, dateReceived: ago(422).slice(0, 10), receiptRef: 'OR-MNL-00000196', status: 'Refunded', paymentMethod: 'Bank transfer', receivedBy: 'TREAS', branchCode: 'MNL', bondType: 'New', recordedAt: ago(422),
+      { id: 'CB-6', clientCode: 'C-00123', contractNo: 'QLP-2025-0019', amount: 15000, dateReceived: manilaDay(ago(422)), receiptRef: 'OR-MNL-00000196', status: 'Refunded', paymentMethod: 'Bank transfer', receivedBy: 'TREAS', branchCode: 'MNL', bondType: 'New', recordedAt: ago(422),
         notes: 'Refunded in full by bank transfer after the contract expired — all units returned, nothing owed (BR-14).',
         withdrawals: [{ id: 'CBW-6', amount: 15000, reason: 'Contract expired; all units returned and nothing owed', refundable: 15000, workflowId: 'WF-CBW-6', status: 'Refunded', requestedAt: ago(238),
-          refund: { method: 'Bank transfer', date: ago(226).slice(0, 10), reference: 'RF-2026-0041', by: 'ACCTG' } }] },
-      { id: 'CB-7', clientCode: 'C-00123', contractNo: 'SPL-2025-0007', amount: 10000, dateReceived: ago(562).slice(0, 10), receiptRef: 'OR-MNL-00000142', status: 'Applied', paymentMethod: 'Check', receivedBy: 'TREAS', branchCode: 'MNL', bondType: 'New', recordedAt: ago(562), withdrawals: [],
+          refund: { method: 'Bank transfer', date: manilaDay(ago(226)), reference: 'RF-2026-0041', by: 'ACCTG' } }] },
+      { id: 'CB-7', clientCode: 'C-00123', contractNo: 'SPL-2025-0007', amount: 10000, dateReceived: manilaDay(ago(562)), receiptRef: 'OR-MNL-00000142', status: 'Applied', paymentMethod: 'Check', receivedBy: 'TREAS', branchCode: 'MNL', bondType: 'New', recordedAt: ago(562), withdrawals: [],
         notes: 'Applied in full to the final Spot List bill INV-MNL-00000987 at termination (BR-14: what is owed is deducted first); nothing left to refund.' },
-      { id: 'CB-8', clientCode: 'C-00201', contractNo: 'LTL-2025-0031', amount: 10000, dateReceived: ago(432).slice(0, 10), receiptRef: 'OR-CEB-00000012', status: 'Withdrawal Pending', paymentMethod: 'Bank transfer', bankRef: 'MBTC-TRF-31007', receivedBy: 'ACCTG', branchCode: 'CEB', bondType: 'New', recordedAt: ago(432),
+      { id: 'CB-8', clientCode: 'C-00201', contractNo: 'LTL-2025-0031', amount: 10000, dateReceived: manilaDay(ago(432)), receiptRef: 'OR-CEB-00000012', status: 'Withdrawal Pending', paymentMethod: 'Bank transfer', bankRef: 'MBTC-TRF-31007', receivedBy: 'ACCTG', branchCode: 'CEB', bondType: 'New', recordedAt: ago(432),
         withdrawals: [{ id: 'CBW-8', amount: 8880, reason: 'Contract ended — refund of the bond less the unpaid balance (₱1,120)', refundable: 8880, workflowId: 'WF-CBW-8', status: 'Pending', requestedAt: ago(6) }] },
-      { id: 'CB-9', clientCode: 'C-00201', contractNo: 'QLP-2025-0022', amount: 10000, dateReceived: ago(302).slice(0, 10), receiptRef: 'OR-CEB-00000027', status: 'Withdrawal Pending', paymentMethod: 'Check', checkNo: '0045519', checkBank: 'Metrobank', checkDate: ago(302).slice(0, 10), receivedBy: 'ACCTG', branchCode: 'CEB', bondType: 'New', recordedAt: ago(302),
+      { id: 'CB-9', clientCode: 'C-00201', contractNo: 'QLP-2025-0022', amount: 10000, dateReceived: manilaDay(ago(302)), receiptRef: 'OR-CEB-00000027', status: 'Withdrawal Pending', paymentMethod: 'Check', checkNo: '0045519', checkBank: 'Metrobank', checkDate: manilaDay(ago(302)), receivedBy: 'ACCTG', branchCode: 'CEB', bondType: 'New', recordedAt: ago(302),
         withdrawals: [{ id: 'CBW-9', amount: 10000, reason: 'Contract ended — all units returned, nothing owed at the time of request', refundable: 10000, workflowId: 'WF-CBW-9', status: 'Approved — awaiting refund', requestedAt: ago(15) }] },
       // Review 1.2: every bond carries its payment method, who received it, its branch and when it was recorded.
-      { id: 'CB-1', clientCode: 'C-00123', contractNo: 'LTL-2026-0045', amount: 20000, dateReceived: ago(205).slice(0, 10), receiptRef: 'OR-MNL-00000301', status: 'Held', withdrawals: [],
+      { id: 'CB-1', clientCode: 'C-00123', contractNo: 'LTL-2026-0045', amount: 20000, dateReceived: manilaDay(ago(205)), receiptRef: 'OR-MNL-00000301', status: 'Held', withdrawals: [],
         paymentMethod: 'Cash', receivedBy: 'ACCTG', branchCode: 'MNL', bondType: 'New', recordedAt: ago(205), receiptFile: 'OR-MNL-00000301.pdf', notes: 'Cash deposit for LTL-2026-0045, paid at signing.' },
-      { id: 'CB-2', clientCode: 'C-00188', contractNo: 'SPL-2026-0012', amount: 20000, dateReceived: ago(190).slice(0, 10), receiptRef: 'OR-MNL-00000318', status: 'Held', withdrawals: [],
-        paymentMethod: 'Check', checkNo: '0011820', checkBank: 'RCBC', checkDate: ago(190).slice(0, 10), receivedBy: 'ACCTG', branchCode: 'MNL', bondType: 'New', recordedAt: ago(190) },
-      { id: 'CB-3', clientCode: 'C-00201', contractNo: 'LTL-2026-0051', amount: 20000, dateReceived: ago(180).slice(0, 10), receiptRef: 'OR-CEB-00000044', status: 'Withdrawal Pending',
+      { id: 'CB-2', clientCode: 'C-00188', contractNo: 'SPL-2026-0012', amount: 20000, dateReceived: manilaDay(ago(190)), receiptRef: 'OR-MNL-00000318', status: 'Held', withdrawals: [],
+        paymentMethod: 'Check', checkNo: '0011820', checkBank: 'RCBC', checkDate: manilaDay(ago(190)), receivedBy: 'ACCTG', branchCode: 'MNL', bondType: 'New', recordedAt: ago(190) },
+      { id: 'CB-3', clientCode: 'C-00201', contractNo: 'LTL-2026-0051', amount: 20000, dateReceived: manilaDay(ago(180)), receiptRef: 'OR-CEB-00000044', status: 'Withdrawal Pending',
         paymentMethod: 'Bank transfer', bankRef: 'MBTC-TRF-40211', receivedBy: 'ACCTG', branchCode: 'CEB', bondType: 'New', recordedAt: ago(180),
-        withdrawals: [{ id: 'CBW-1', amount: 18880, reason: 'Client consolidating fleet; requests early release of the bond', refundable: 18880, workflowId: 'WF-CBW-1', status: 'Pending', requestedAt: ago(2), earlyException: true }] },
+        withdrawals: [{ id: 'CBW-1', amount: 20000, reason: 'Client consolidating fleet; requests early release of the bond (the ₱1,120 unpaid balance is already held back on CB-8)', refundable: 20000, workflowId: 'WF-CBW-1', status: 'Pending', requestedAt: ago(2), earlyException: true }] },
       // Review 1.1: every contract has a bond on file (Metro and Southern Haulers were missing). Southern Haulers' contract has expired, so its bond is refundable.
       // Review 1.2: Metro's bond was received when its LTL contract was signed (contract now starts 305 days ago); its own check number (004512 is ABC's receipt check).
       { id: 'CB-4', clientCode: 'C-00230', contractNo: 'LTL-2026-0060', amount: 20000, dateReceived: manilaDay(ago(310)), receiptRef: 'OR-MNL-00000296', status: 'Held', paymentMethod: 'Check', checkNo: '0078841', checkBank: 'BPI', checkDate: manilaDay(ago(310)), receivedBy: 'ACCTG', branchCode: 'MNL', bondType: 'New', recordedAt: ago(310), withdrawals: [] },
+      // Design review 25-Nov (D12): a Held bond that CAN be withdrawn — Visayas' top-up on the expired LTL-2025-0031. The client's ₱1,120
+      // unpaid balance is already held back on CB-8 (deducted once per client, D08), so the full ₱5,000 is refundable.
+      { id: 'CB-10', clientCode: 'C-00201', contractNo: 'LTL-2025-0031', amount: 5000, dateReceived: manilaDay(ago(250)), receiptRef: 'OR-CEB-00000019', status: 'Held', paymentMethod: 'Cash', receivedBy: 'ACCTG', branchCode: 'CEB', bondType: 'Top-up', recordedAt: ago(250), withdrawals: [],
+        notes: 'Top-up after the client added two units mid-contract; refundable now that the contract has ended.' },
       { id: 'CB-5', clientCode: 'C-00215', contractNo: 'QLP-2026-0007', amount: 20000, dateReceived: manilaDay(ago(202)), receiptRef: 'OR-BTG-00000031', status: 'Held', paymentMethod: 'Bank transfer', bankRef: 'LBP-TRF-10377', receivedBy: 'ACCTG', branchCode: 'BTG', bondType: 'New', recordedAt: ago(202), withdrawals: [] },
     ],
     salesActivities: Array.from({ length: 24 }, (_, i) => ({ id: `SA-${i}`, aeUserId: clients[i % 5].aeAssigned, clientCode: clients[i % 5].clientCode, type: i % 3 ? 'Call' as const : 'Visit' as const, date: manilaDay(ago(i * 2)),
@@ -810,18 +830,20 @@ export function buildSeed(): Db {
       { assetId: 'AST-FL-001', category: 'Forklift', description: 'Forklift 3T diesel', branchCode: 'MNL', location: 'Manila Yard — Bay 2', status: 'In-Use', assignedTo: 'Dept: Yard Operations', qty: 1, uom: 'unit', serialNo: 'FD30-8812345', make: 'Toyota', model: '8FD30', condition: 'Good', pmIntervalDays: 90, qrCode: 'QR-AST-FL-001',
         // Staff review 1.2: quarterly (90-day) PM like the reach stacker; maintenance log carries who did the work, cost and the hour-meter reading.
         statusSince: ago(800), pmResponsible: 'APS.OFF', meterHours: 4310,
-        acquisitionDate: ago(800).slice(0, 10), lastMaintenanceDate: ago(86).slice(0, 10), nextPmDate: ahead(4).slice(0, 10), maintenanceLog: [{ date: ago(86).slice(0, 10), type: 'Preventive', notes: '250-hour service: oil, filters, hydraulic check', by: 'APS.OFF', performedBy: 'Toyota Material Handling (service van)', cost: 8650, meterHours: 4310 }, { date: ago(176).slice(0, 10), type: 'Preventive', notes: 'Quarterly PM', by: 'APS.OFF', performedBy: 'In-house mechanic', cost: 3200, meterHours: 4060 }] },
+        acquisitionDate: manilaDay(ago(800)), lastMaintenanceDate: manilaDay(ago(86)), nextPmDate: manilaDay(ahead(4)), maintenanceLog: [{ date: manilaDay(ago(86)), type: 'Preventive', notes: '250-hour service: oil, filters, hydraulic check', by: 'APS.OFF', performedBy: 'Toyota Material Handling (service van)', cost: 8650, meterHours: 4310 }, { date: manilaDay(ago(176)), type: 'Preventive', notes: 'Quarterly PM', by: 'APS.OFF', performedBy: 'In-house mechanic', cost: 3200, meterHours: 4060 }] },
       { assetId: 'AST-HE-002', category: 'Heavy Equipment', description: 'Reach stacker', branchCode: 'MNL', location: 'Manila Yard — Container stack A', status: 'Available', assignedTo: 'Dept: Yard Operations', qty: 1, uom: 'unit', serialNo: 'RS45-00981', make: 'Kalmar', model: 'DRG450', condition: 'Good', pmIntervalDays: 90, qrCode: 'QR-AST-HE-002',
-        acquisitionDate: ago(1200).slice(0, 10), lastMaintenanceDate: ago(30).slice(0, 10), nextPmDate: ahead(60).slice(0, 10), maintenanceLog: [{ date: ago(30).slice(0, 10), type: 'Preventive', notes: '500-hour service', by: 'APS.OFF' }] },
+        statusSince: ago(31), pmResponsible: 'APS.OFF', // Design review 25-Nov (D35): back from its 500-hour service, available since
+        acquisitionDate: manilaDay(ago(1200)), lastMaintenanceDate: manilaDay(ago(30)), nextPmDate: manilaDay(ahead(60)), maintenanceLog: [{ date: manilaDay(ago(30)), type: 'Preventive', notes: '500-hour service', by: 'APS.OFF' }] },
       { assetId: 'AST-WM-003', category: 'Welding Machine', description: 'Inverter welder 300A', branchCode: 'CEB', location: 'Cebu Depot — R&M shop', status: 'Under Repair', assignedTo: 'Dept: Repair & Maintenance', qty: 1, uom: 'unit', serialNo: 'WX300-55120', make: 'Lincoln', model: 'Invertec 300', condition: 'Poor', pmIntervalDays: 60, qrCode: 'QR-AST-WM-003',
-        statusSince: ago(10), acquisitionDate: ago(600).slice(0, 10), lastMaintenanceDate: ago(10).slice(0, 10), maintenanceLog: [{ date: ago(10).slice(0, 10), type: 'Corrective', notes: 'No arc output — control board sent for repair; PM suspended until returned', by: 'BG.CEB', performedBy: 'Lincoln service centre, Cebu (quote pending)' }] },
+        statusSince: ago(10), acquisitionDate: manilaDay(ago(600)), lastMaintenanceDate: manilaDay(ago(10)), maintenanceLog: [{ date: manilaDay(ago(10)), type: 'Corrective', notes: 'No arc output — control board sent for repair; PM suspended until returned', by: 'BG.CEB', performedBy: 'Lincoln service centre, Cebu (quote pending)' }] },
       { assetId: 'AST-DT-004', category: 'Depot Tool', description: 'Pneumatic impact wrench 3/4"', branchCode: 'BTG', location: 'Batangas Depot — tool crib', status: 'Available', assignedTo: 'Dept: Repair & Maintenance', qty: 6, uom: 'pc', make: 'Ingersoll Rand', model: '2135TiMAX', condition: 'Fair', pmIntervalDays: 180, qrCode: 'QR-AST-DT-004',
-        acquisitionDate: ago(300).slice(0, 10), lastMaintenanceDate: ago(120).slice(0, 10), nextPmDate: ahead(60).slice(0, 10) },
-      { assetId: 'AST-ST-005', category: 'Stockroom Tool', description: 'Pallet jack 2.5T', branchCode: 'MNL', location: 'Manila stockroom', status: 'Retired', qty: 1, uom: 'unit', make: 'Generic', model: 'PJ-25', condition: 'Unserviceable', qrCode: 'QR-AST-ST-005', acquisitionDate: ago(2000).slice(0, 10),
+        sourceRef: 'PO-000121 / RR-000038', statusSince: ago(300), pmResponsible: 'APS.OFF', // D35: sample asset bought through Procurement (PO and receiving report)
+        acquisitionDate: manilaDay(ago(300)), lastMaintenanceDate: manilaDay(ago(120)), nextPmDate: manilaDay(ahead(60)) },
+      { assetId: 'AST-ST-005', category: 'Stockroom Tool', description: 'Pallet jack 2.5T', branchCode: 'MNL', location: 'Manila stockroom', status: 'Retired', qty: 1, uom: 'unit', make: 'Generic', model: 'PJ-25', condition: 'Unserviceable', qrCode: 'QR-AST-ST-005', acquisitionDate: manilaDay(ago(2000)),
         notes: 'Retired after hydraulic pump failure; disposal requested.', disposal: { action: 'Dispose', reason: 'Beyond economic repair — sell as scrap', workflowId: 'WF-AST-1', status: 'Pending Approval', requestedAt: ago(1) } },
-      { assetId: 'AST-ST-006', category: 'Stockroom Tool', description: 'Platform scale 300 kg', branchCode: 'CEB', location: 'Cebu stockroom', status: 'Disposed', qty: 1, uom: 'unit', make: 'Generic', model: 'TCS-300', condition: 'Unserviceable', qrCode: 'QR-AST-ST-006', acquisitionDate: ago(2400).slice(0, 10),
+      { assetId: 'AST-ST-006', category: 'Stockroom Tool', description: 'Platform scale 300 kg', branchCode: 'CEB', location: 'Cebu stockroom', status: 'Disposed', qty: 1, uom: 'unit', make: 'Generic', model: 'TCS-300', condition: 'Unserviceable', qrCode: 'QR-AST-ST-006', acquisitionDate: manilaDay(ago(2400)),
         notes: 'Disposed — sold as scrap (approved).', disposal: { action: 'Dispose', reason: 'Load cell failed; replaced by new scale', workflowId: 'WF-00003', status: 'Approved', requestedAt: ago(40) } },
-      { assetId: 'AST-ST-007', category: 'Stockroom Tool', description: 'Socket wrench set', branchCode: 'MNL', location: 'Manila stockroom — Shelf C2', status: 'In-Use', assignedTo: 'WH.MNL', qty: 4, uom: 'set', make: 'Stanley', model: 'STMT74181', condition: 'Good', qrCode: 'QR-AST-ST-007', acquisitionDate: ago(400).slice(0, 10),
+      { assetId: 'AST-ST-007', category: 'Stockroom Tool', description: 'Socket wrench set', branchCode: 'MNL', location: 'Manila stockroom — Shelf C2', status: 'In-Use', assignedTo: 'WH.MNL', qty: 4, uom: 'set', make: 'Stanley', model: 'STMT74181', condition: 'Good', qrCode: 'QR-AST-ST-007', acquisitionDate: manilaDay(ago(400)),
         // V1.4 row 50: issue / return history — 4 sets held by the stockroom custodian; 2 out now (1 with the technician, 1 with R&M), 2 on the shelf.
         issues: [
           { id: 'TI-0003', issuedTo: 'Dept: Repair & Maintenance', qty: 1, issuedAt: ago(5), issuedBy: 'WH.MNL', purpose: 'JO-NVL-000498 lamp replacement', conditionOut: 'Good', dueBack: manilaDay(ahead(2)), returns: [] },
@@ -849,16 +871,16 @@ export function buildSeed(): Db {
     gatePasses, eirs, lateEncodings,
     jobOrders: [...extraJos,
       // Review 1.2: the JO prefix is the chassis home branch (as the system issues it) — these two Navotas units now read JO-NVL-… (were JO-MNL-…).
-      { joNo: 'JO-NVL-000512', chassisNo: breakdown.chassisNo, branchCode: breakdown.branchCode, source: 'Gate In', sourceRef: 'Gate-in inspection (EIR on return)', categories: ['Tires', 'Brakes'], notes: 'Two flat tires, worn brake lining found at gate-in inspection.', workers: ['Laborer A', 'Laborer B'],
+      { joNo: 'JO-NVL-000512', chassisNo: breakdown.chassisNo, branchCode: breakdown.branchCode, source: 'Gate In', sourceRef: 'Gate-in inspection (EIR on return)', categories: ['Tires', 'Brakes'], notes: 'Two flat tires, worn brake lining found at gate-in inspection.', workers: [], // D27: crew is assigned at Confirm, not on a Draft
         status: 'Draft', isMajor: false, chargeable: true, chargeClientCode: 'C-00123', estimatedCost: 11900, priority: 'Normal', targetDate: manilaDay(ahead(3)), photos: ['jo512-tires.jpg', 'jo512-brake-lining.jpg'],
         bom: [], labor: [], createdAt: ago(1), createdBy: 'BG.MNL', history: [{ at: ago(1), by: 'BG.MNL', status: 'Draft', note: 'Created' }] },
       { joNo: 'JO-NVL-000498', chassisNo: inRepair.chassisNo, branchCode: inRepair.branchCode, source: 'Scheduled', sourceRef: 'Preventive maintenance plan (Nov)', categories: ['Painting', 'Electrical'], notes: 'Scheduled repaint and lamp replacement.', workers: ['Laborer C'],
         status: 'Ongoing', isMajor: false, chargeable: false, priority: 'Normal', targetDate: manilaDay(ahead(2)), estimatedCost: 6800, photos: ['jo498-body-before.jpg'],
         bom: [{ partCode: 'PNT-PRIM', description: 'Primer paint (gal)', qty: 3, unitCost: 1350 }, { partCode: 'ELC-LAMP', description: 'Tail lamp assembly', qty: 2, unitCost: 950 }],
-        labor: [{ worker: 'Laborer C', hours: 6, rate: 95, date: ago(2).slice(0, 10), shift: 'Morning' }], createdAt: ago(5), createdBy: 'BG.MNL', approvedBy: 'BG.MNL', confirmedBy: 'DYM.MNL',
+        labor: [{ worker: 'Laborer C', hours: 6, rate: 95, date: manilaDay(ago(2)), shift: 'Morning' }], createdAt: ago(5), createdBy: 'BG.MNL', approvedBy: 'BG.MNL', confirmedBy: 'DYM.MNL',
         history: [{ at: ago(5), by: 'BG.MNL', status: 'Draft', note: 'Created' }, { at: addHours(ago(5), 1.5), by: 'BG.MNL', status: 'Approved' }, { at: addHours(ago(5), 4), by: 'DYM.MNL', status: 'Confirmed' }, { at: addHours(ago(4), 1), by: 'BG.MNL', status: 'Ongoing', note: 'Work started' }] },
       { joNo: 'JO-MNL-000470', chassisNo: chassis[0].chassisNo, branchCode: chassis[0].branchCode, source: 'Gate In', categories: ['Suspension'], notes: 'Leaf spring replaced.', workers: ['Laborer A', 'Laborer B'], // cross-check: both laborers on its labor lines / Laborer summary
-        status: 'Closed by R&M', isMajor: false, chargeable: false, bom: [{ partCode: 'SUS-LEAF', description: 'Leaf spring assembly', qty: 1, unitCost: 9800 }], labor: [{ worker: 'Laborer A', hours: 4, rate: 95, date: ago(12).slice(0, 10), shift: 'Morning' }, { worker: 'Laborer B', hours: 3, rate: 110, date: ago(12).slice(0, 10), shift: 'Afternoon' }], createdAt: ago(14), createdBy: 'BG.MNL', approvedBy: 'BG.MNL', confirmedBy: 'DYM.MNL', closedAt: ago(11) }, // a closed JO was approved and confirmed
+        status: 'Closed by R&M', isMajor: false, chargeable: false, bom: [{ partCode: 'SUS-LEAF', description: 'Leaf spring assembly', qty: 1, unitCost: 9800 }], labor: [{ worker: 'Laborer A', hours: 4, rate: 95, date: manilaDay(ago(12)), shift: 'Morning' }, { worker: 'Laborer B', hours: 3, rate: 110, date: manilaDay(ago(12)), shift: 'Afternoon' }], createdAt: ago(14), createdBy: 'BG.MNL', approvedBy: 'BG.MNL', confirmedBy: 'DYM.MNL', closedAt: ago(11) }, // a closed JO was approved and confirmed
       ...repairJos,
     ],
     rescues: [
@@ -874,6 +896,15 @@ export function buildSeed(): Db {
         chargeable: true, oneWayKm: 20, ratePerKm: 50, tireCost: 0, partsCost: 12650, total: 18048.8, debitMemoNo: 'DM-000021', loadStatus: 'Empty', photos: ['rsc20-brake.jpg'],
         costLines: [{ kind: 'Part', partCode: 'BRK-DRUM', description: 'Brake drum', qty: 1, unitPrice: 8280 }, { kind: 'Part', partCode: 'BRK-PAD', description: 'Brake lining set', qty: 1, unitPrice: 4370 }],
         onsiteAssessment: 'Cracked rear brake drum; drum and lining replaced on site.', beforePhotos: ['rsc20-before.jpg'], afterPhotos: ['rsc20-after.jpg'], clientAckName: 'Juan Dela Cruz', acknowledgedAt: addHours(ago(60), -1), ewalletBalanceAfter: 11951.2 },
+      // Design review 25-Nov (D22): the completed rescue behind Pacific Movers' negative wallet (EWT-6). BR-11: travel 15 km × 2 × ₱50 = 1,500
+      // + brake drum ₱8,280 (rescue price, as RSC-000020) = 9,780 + 10% service 978 = 10,758 + 12% VAT 1,290.96 = ₱12,048.96, from a ₱10,000 wallet → −₱2,048.96 (BR-04).
+      { rescueNo: 'RSC-000029', clientCode: 'C-00188', chassisNo: onHire.filter((c) => c.currentClientCode === 'C-00188')[0]?.chassisNo ?? onHire[1]?.chassisNo ?? '', locationText: 'Commonwealth Ave., Quezon City', incident: 'Brake drum cracked, rear axle locking',
+        sceneContactName: 'Leo Navarro', sceneContactPhone: '+63 917 777 8899', urgent: true, status: 'Completed', requestedAt: addHours(ago(40), -4), requestedVia: 'Portal', requestedBy: 'client@pacificmovers.ph', problemType: 'Brake problem', branchCode: 'MNL',
+        verifiedBy: 'CNC.OFF1', confirmedBy: 'AE.JREYES', crew: 'In-house crew', rescueVehicle: 'Service van NCR 4521', driverName: 'Romeo Santos', driverPhone: '+63 917 555 0101', urgentAckBy: 'OPSMGR', urgentAckAt: addHours(ago(40), -3.8),
+        dispatchedAt: addHours(ago(40), -3.5), eta: addHours(ago(40), -2.5), completedAt: addHours(ago(40), -0.5),
+        chargeable: true, oneWayKm: 15, ratePerKm: 50, tireCost: 0, partsCost: 8280, total: 12048.96, debitMemoNo: 'DM-000031', loadStatus: 'Loaded', photos: ['rsc29-brake.jpg'],
+        costLines: [{ kind: 'Part', partCode: 'BRK-DRUM', description: 'Brake drum', qty: 1, unitPrice: 8280 }], onsiteAssessment: 'Cracked rear brake drum; replaced on site.',
+        beforePhotos: ['rsc29-before.jpg'], afterPhotos: ['rsc29-after.jpg'], clientAckName: 'Leo Navarro', acknowledgedAt: addHours(ago(40), -0.5), ewalletBalanceAfter: -2048.96 },
       { rescueNo: 'RSC-000038', clientCode: 'C-00230', chassisNo: onHire[3]?.chassisNo ?? '', locationText: 'C5 Road, Taguig', incident: 'Brake lock', sceneContactName: 'Pedro Penduko', sceneContactPhone: '+63 917 111 2233',
         urgent: false, status: 'Completed', requestedAt: ago(6), requestedVia: 'Internal', requestedBy: 'AE.JREYES', problemType: 'Brake problem', branchCode: 'MNL', crew: 'Roadside Rescue Partners', dispatchedAt: addHours(ago(6), 0.5), completedAt: addHours(ago(6), 3.25),
         // BR-11: travel 18 km × 2 × ₱50 = 1,800 + parts 4,370 (BRK-PAD rescue price) = 6,170 + 10% = 6,787 + 12% VAT = 7,601.44
@@ -897,29 +928,29 @@ export function buildSeed(): Db {
     parts, stock, stockTxns,
     vendors,
     prs: [{ prNo: 'PR-000210', department: 'Operations', requestedBy: 'BG.MNL', justification: 'Replenish tires for rescue and repair stock (low stock).', entityCode: 'DBL', lines: [{ partCode: 'TIR-1100', description: 'Tire 11R22.5 radial', qty: 20, estUnitCost: 14500, uom: 'pc', standardCost: 14500, supplierId: 'V-001' }], status: 'For Approval', workflowId: 'WF-PR-1', createdAt: ago(2),
-      supplierId: 'V-001', neededBy: ahead(10).slice(0, 10), priority: 'Urgent', deliveryWarehouse: 'WH-MNL', stockRef: 'Low stock · TIR-1100 @ WH-MNL', attachments: ['quote-tirepro-2026-10.pdf'] },
+      supplierId: 'V-001', neededBy: manilaDay(ahead(10)), priority: 'Urgent', deliveryWarehouse: 'WH-MNL', stockRef: 'Low stock · TIR-1100 @ WH-MNL', attachments: ['quote-tirepro-2026-10.pdf'] },
       // Staff UI changes V1.4 (row 10): a PR already at the FINAL step (above the BR-09 threshold) — CEO and CHRO each sign separately; both are pending.
       { prNo: 'PR-000209', department: 'Repair & Maintenance', requestedBy: 'DEPTHEAD', justification: 'Brake drums and leaf springs for the Q1 preventive maintenance plan (all branches).', entityCode: 'DBL',
         lines: [{ partCode: 'BRK-DRUM', description: 'Brake drum', qty: 25, estUnitCost: 7200, uom: 'pc', standardCost: 7200, supplierId: 'V-002' }, { partCode: 'SUS-LEAF', description: 'Leaf spring assembly', qty: 14, estUnitCost: 9800, uom: 'pc', standardCost: 9800, supplierId: 'V-002' }],
-        status: 'For Approval', workflowId: 'WF-PR-0', createdAt: ago(6), supplierId: 'V-002', neededBy: ahead(21).slice(0, 10), priority: 'Normal', deliveryWarehouse: 'WH-MNL', attachments: ['quote-axlebrake-2026-11.pdf'] }],
-    pos: [{ poNo: 'PO-000155', prNo: 'PR-000190', vendorId: 'V-002', terms: '15 days', deliveryDate: ahead(5).slice(0, 10), entityCode: 'DBL', status: 'Issued', createdAt: ago(10), lines: [{ partCode: 'BRK-PAD', description: 'Brake lining set', qty: 30, unitPrice: 3700, qtyReceived: 0 }, { partCode: 'BRK-DRUM', description: 'Brake drum', qty: 10, unitPrice: 7000, qtyReceived: 0 }] },
+        status: 'For Approval', workflowId: 'WF-PR-0', createdAt: ago(6), supplierId: 'V-002', neededBy: manilaDay(ahead(21)), priority: 'Normal', deliveryWarehouse: 'WH-MNL', attachments: ['quote-axlebrake-2026-11.pdf'] }],
+    pos: [{ poNo: 'PO-000155', prNo: 'PR-000190', vendorId: 'V-002', terms: '15 days', deliveryDate: manilaDay(ahead(5)), entityCode: 'DBL', status: 'Issued', createdAt: ago(10), lines: [{ partCode: 'BRK-PAD', description: 'Brake lining set', qty: 30, unitPrice: 3700, qtyReceived: 0 }, { partCode: 'BRK-DRUM', description: 'Brake drum', qty: 10, unitPrice: 7000, qtyReceived: 0 }] },
       // One open PO for the demo vendor (vendor@tirepro.ph) so the portal upload-invoice dialog can be shown.
-      { poNo: 'PO-000154', prNo: 'PR-000189', vendorId: 'V-001', terms: '30 days', deliveryDate: ahead(7).slice(0, 10), entityCode: 'DBL', status: 'Issued', createdAt: ago(6), lines: [{ partCode: 'TIR-1100', description: 'Tire 11R22.5 radial', qty: 8, unitPrice: 14500, qtyReceived: 0 }] },
+      { poNo: 'PO-000154', prNo: 'PR-000189', vendorId: 'V-001', terms: '30 days', deliveryDate: manilaDay(ahead(7)), entityCode: 'DBL', status: 'Issued', createdAt: ago(6), lines: [{ partCode: 'TIR-1100', description: 'Tire 11R22.5 radial', qty: 8, unitPrice: 14500, qtyReceived: 0 }] },
       { poNo: 'PO-000149', prNo: 'PR-000184', vendorId: 'V-002', terms: '15 days', deliveryDate: manilaDay(ago(9)), entityCode: 'DBL', status: 'Received', createdAt: ago(20), lines: [{ partCode: 'SUS-LEAF', description: 'Leaf spring assembly', qty: 8, unitPrice: 9800, qtyReceived: 8 }] }],
     // Review 1.1: RR-000059 / PO-000149 are referenced by ledger row STK-000111 (+8 leaf springs) — now on the Procurement tabs too.
     rrs: [{ rrNo: 'RR-000059', poNo: 'PO-000149', receivedDate: manilaDay(ago(9)), receivedBy: 'WH.MNL', warehouseCode: 'WH-MNL', lines: [{ partCode: 'SUS-LEAF', qtyReceived: 8, qtyRejected: 0, condition: 'Good' }], conditionNotes: 'Complete delivery, no damage', discrepancy: false }],
-    vendorInvoices: [{ id: 'VI-1', vendorId: 'V-002', invoiceNo: 'ABP-2026-0911', invoiceDate: ago(1).slice(0, 10), amount: 181000, poNo: 'PO-000155', status: 'Under Review', submittedVia: 'Internal', submittedAt: ago(1) }],
-    paymentRequests: [{ docNo: 'PCV-000088', type: 'PCV', referenceType: 'Justification', referenceId: '-', justification: 'Urgent fuses and tape for gate lighting', payee: 'Local hardware', amount: 1850, dueDate: ahead(2).slice(0, 10), entityCode: 'DBL', status: 'Approved', createdAt: ago(1),
+    vendorInvoices: [{ id: 'VI-1', vendorId: 'V-002', invoiceNo: 'ABP-2026-0911', invoiceDate: manilaDay(ago(1)), amount: 181000, poNo: 'PO-000155', status: 'Under Review', submittedVia: 'Internal', submittedAt: ago(1) }],
+    paymentRequests: [{ docNo: 'PCV-000088', type: 'PCV', referenceType: 'Justification', referenceId: '-', justification: 'Urgent fuses and tape for gate lighting', payee: 'Local hardware', amount: 1850, dueDate: manilaDay(ahead(2)), entityCode: 'DBL', status: 'Approved', createdAt: ago(1),
       department: 'Operations', requestedBy: 'BG.MNL', fundingSource: 'Petty Cash Fund', lines: [{ description: 'Fuses (box of 10)', category: 'Repairs & maintenance supplies', amount: 650 }, { description: 'Electrical tape and wire nuts', category: 'Repairs & maintenance supplies', amount: 1200 }] }],
     invoices,
     receipts: [...billingReceipts,
       // DBL-EWL-001 demo: Treasury-cleared PR for Southern Haulers' initial e-wallet funding (no wallet yet)
       // Staff review 1.2: numbered in date order (PR-BTG-00000453 → OR-BTG-00000454), recorded by Accounting and cleared by Treasury (segregation of duties),
       // marked as e-wallet funding so it is not unapplied AR credit — Southern's INV-BTG-00000122 balance ₱41,680 is correct.
-      { receiptNo: 'PR-BTG-00000453', orNo: 'OR-BTG-00000454', prNo: 'PR-BTG-00000453', type: 'OR', clientCode: 'C-00215', date: ago(1.4).slice(0, 10), createdAt: ago(1.4), amount: 15000, method: 'Bank Transfer', bank: 'BPI', reference: 'BPI 778120', applications: [], unapplied: 15000, by: 'ACCTG', status: 'OR Issued', depositStatus: 'Cleared',
-        clearedBy: 'TREAS', clearedAt: ago(1).slice(0, 10), orIssuedAt: ago(1), purpose: 'E-wallet funding', branchCode: 'BTG', tin: clients.find((c) => c.clientCode === 'C-00215')?.tin, notes: 'Initial e-wallet funding (DBL-EWL-001) — not applied to invoices',
+      { receiptNo: 'PR-BTG-00000453', orNo: 'OR-BTG-00000454', prNo: 'PR-BTG-00000453', type: 'OR', clientCode: 'C-00215', date: manilaDay(ago(1.4)), createdAt: ago(1.4), amount: 15000, method: 'Bank Transfer', bank: 'BPI', reference: 'BPI 778120', applications: [], unapplied: 15000, by: 'ACCTG', status: 'OR Issued', depositStatus: 'Cleared',
+        clearedBy: 'TREAS', clearedAt: manilaDay(ago(1)), orIssuedAt: ago(1), purpose: 'E-wallet funding', branchCode: 'BTG', tin: clients.find((c) => c.clientCode === 'C-00215')?.tin, notes: 'Initial e-wallet funding (DBL-EWL-001) — not applied to invoices',
         history: [{ at: ago(1.4), by: 'ACCTG', action: 'PR recorded', note: 'Initial e-wallet funding' }, { at: ago(1), by: 'TREAS', action: 'Clearance confirmed — OR-BTG-00000454 issued' }] }],
-    memos: [...billingMemos, { memoNo: 'DM-000021', type: 'Debit', clientCode: 'C-00123', referenceType: 'Rescue', referenceId: 'RSC-000020', amount: 18048.8, reason: 'Rescue charge (BR-11)', status: 'Posted', createdAt: ago(60), vatTreatment: 'VAT-inclusive', settlement: 'E-wallet' }, { memoNo: 'DM-000039', type: 'Debit', clientCode: 'C-00123', referenceType: 'Park & Fix', referenceId: 'PF-2', amount: 2800, reason: 'Park & Fix ABC-CH-2210 — 8 day(s) × ₱350 (DBL-ALO-005)', status: 'Posted', createdAt: ago(12), vatTreatment: 'VAT-exclusive', settlement: 'Next invoice' }, { memoNo: 'DM-000040', type: 'Debit', clientCode: 'C-00230', referenceType: 'Rescue', referenceId: 'RSC-000038', amount: 7601.44, reason: 'Rescue charge (BR-11)', status: 'Posted', createdAt: ago(6), vatTreatment: 'VAT-inclusive', settlement: 'E-wallet' }],
+    memos: [...billingMemos, { memoNo: 'DM-000031', type: 'Debit', clientCode: 'C-00188', referenceType: 'Rescue', referenceId: 'RSC-000029', amount: 12048.96, reason: 'Rescue charge (BR-11) — RSC-000029, settled from the e-wallet (balance went negative, BR-04)', status: 'Posted', createdAt: addHours(ago(40), -0.4), vatTreatment: 'VAT-inclusive', settlement: 'E-wallet' }, { memoNo: 'DM-000021', type: 'Debit', clientCode: 'C-00123', referenceType: 'Rescue', referenceId: 'RSC-000020', amount: 18048.8, reason: 'Rescue charge (BR-11)', status: 'Posted', createdAt: ago(60), vatTreatment: 'VAT-inclusive', settlement: 'E-wallet' }, { memoNo: 'DM-000039', type: 'Debit', clientCode: 'C-00123', referenceType: 'Park & Fix', referenceId: 'PF-2', amount: 2800, reason: 'Park & Fix ABC-CH-2210 — 8 day(s) × ₱350 (DBL-ALO-005); VAT inclusive ₱300.00', status: 'Posted', createdAt: ago(12), vatTreatment: 'VAT-inclusive', settlement: 'Next invoice' }, { memoNo: 'DM-000040', type: 'Debit', clientCode: 'C-00230', referenceType: 'Rescue', referenceId: 'RSC-000038', amount: 7601.44, reason: 'Rescue charge (BR-11)', status: 'Posted', createdAt: ago(6), vatTreatment: 'VAT-inclusive', settlement: 'E-wallet' }],
     // Review 1.1: placed the day the invoice passed 30 days overdue (31 days at hold; the list shows today's age separately).
     holdEvents: [{ id: 'HE-1', clientCode: 'C-00188', type: 'Auto Hold', at: ago(14), by: 'system', outstanding: 308000, daysOverdue: 31, invoiceNo: 'INV-MNL-00001050', reason: 'Invoice INV-MNL-00001050 unpaid 31 days past due at hold (BR-02)' },
       // V1.4 row 11: the holds lifted by the Tier 1 and Tier 3 examples (each reactivation names its approvers and workflow).
@@ -928,30 +959,30 @@ export function buildSeed(): Db {
       { id: 'HE-T3A', clientCode: 'C-00123', type: 'Auto Hold', at: ago(262), by: 'system', outstanding: 560000, daysOverdue: 33, reason: 'Balance unpaid 33 days past due at hold (BR-02)' },
       { id: 'HE-T3B', clientCode: 'C-00123', type: 'Reactivated', at: ago(258.5), by: 'EXEC.OFF3', outstanding: 560000, reason: 'Hold lift approved — Tier 3 — Officers 1, 2 and 3', approvedBy: 'CNC.OFF1, EXEC.OFF2, EXEC.OFF3', workflowId: 'WF-HL-T3' }],
     collections: [
-      { clientCode: 'C-00188', stage: '2nd Reminder', stageChangedAt: ago(4), nextActionDue: ahead(6).slice(0, 10), acknowledgedAt: ago(13), soaSends: [{ id: 'SS-1', soaNo: 'SOA-2026-00301', at: ago(14), by: 'CNC.OFF1', channel: 'Email', to: 'ap@pacificmovers.ph' }],
+      { clientCode: 'C-00188', stage: '2nd Reminder', stageChangedAt: ago(4), nextActionDue: manilaDay(ahead(6)), acknowledgedAt: ago(13), soaSends: [{ id: 'SS-1', soaNo: 'SOA-2026-00301', at: ago(14), by: 'CNC.OFF1', channel: 'Email', to: 'ap@pacificmovers.ph', asOf: ago(14), acknowledgedAt: ago(13), ackRecordedBy: 'CNC.OFF1', ackRecordedAt: addHours(ago(13), 3) }], // D18: ack kept on the SOA
         // Staff review 1.2: collection owner, last contact and a promise to pay.
         ownerUserId: 'CNC.OFF1', lastContactAt: ago(3), promiseToPay: { date: manilaDay(ahead(5)), amount: 106400, recordedAt: ago(3), by: 'CNC.OFF1', notes: 'AP head promised to settle INV-MNL-00001068 first, then a plan for INV-MNL-00001050' },
         actions: [{ at: ago(3), action: `Client contact (Phone) — promise to pay ₱106,400 by ${manilaDay(ahead(5))}`, by: 'CNC.OFF1', notes: 'AP head promised to settle INV-MNL-00001068 first' }, { at: ago(4), action: '2nd Reminder', by: 'system' }, { at: ago(9), action: '1st Reminder', by: 'system' }, { at: ago(13), action: 'SOA acknowledged by client', by: 'CNC.OFF1' }, { at: ago(14), action: 'SOA Sent', by: 'CNC.OFF1', notes: 'SOA-2026-00301 by email' }] },
       // V1.4 row 48: the courier SOA carries the courier, the named recipient and the delivery result with proof of delivery.
-      { clientCode: 'C-00215', stage: 'SOA Sent', stageChangedAt: ago(7), nextActionDue: ago(2).slice(0, 10), soaSends: [{ id: 'SS-2', soaNo: 'SOA-2026-00310', at: ago(7), by: 'CNC.OFF1', channel: 'Courier', to: 'Southern Haulers Co., Batangas City', trackingNo: 'LBC 7781-2201',
-        courier: 'LBC Express', recipientName: 'Accounts Payable — Southern Haulers Co.', delivery: { status: 'Delivered', at: ago(5).slice(0, 10), receivedBy: 'R. Mendoza (AP clerk)', podFile: 'LBC-7781-2201-POD.jpg', recordedBy: 'CNC.OFF1' } }],
+      { clientCode: 'C-00215', stage: 'SOA Sent', stageChangedAt: ago(7), nextActionDue: manilaDay(ago(2)), soaSends: [{ id: 'SS-2', soaNo: 'SOA-2026-00310', at: ago(7), by: 'CNC.OFF1', channel: 'Courier', to: 'Southern Haulers Co., Batangas City', trackingNo: 'LBC 7781-2201',
+        courier: 'LBC Express', recipientName: 'Accounts Payable — Southern Haulers Co.', delivery: { status: 'Delivered', at: manilaDay(ago(5)), receivedBy: 'R. Mendoza (AP clerk)', podFile: 'LBC-7781-2201-POD.jpg', recordedBy: 'CNC.OFF1' } }],
         ownerUserId: 'CNC.OFF1', actions: [{ at: ago(4.5), action: 'SOA SOA-2026-00310 — delivered (received by R. Mendoza (AP clerk))', by: 'CNC.OFF1', notes: 'LBC proof of delivery attached' }, { at: ago(7), action: 'SOA Sent', by: 'CNC.OFF1', notes: 'SOA-2026-00310 by courier' }] },
       // V1.4 row 49 (CNC-006): a client that reached the last step — the Legal department's final demand, approved, issued and delivered.
       { clientCode: 'C-00099', stage: 'Demand Letter', stageChangedAt: ago(96), acknowledgedAt: ago(150), ownerUserId: 'CNC.MGR',
         soaSends: [{ id: 'SS-0', soaNo: 'SOA-2026-00211', at: ago(152), by: 'CNC.OFF1', channel: 'Courier', to: 'Defunct Transport Ltd., Pasig City', trackingNo: 'LBC 6610-0102', courier: 'LBC Express', recipientName: 'Treasurer — Defunct Transport Ltd.',
-          delivery: { status: 'Delivered', at: ago(150).slice(0, 10), receivedBy: 'M. Ramos (Treasurer)', podFile: 'LBC-6610-0102-POD.jpg', recordedBy: 'CNC.OFF1' } }],
+          delivery: { status: 'Delivered', at: manilaDay(ago(150)), receivedBy: 'M. Ramos (Treasurer)', podFile: 'LBC-6610-0102-POD.jpg', recordedBy: 'CNC.OFF1' }, asOf: ago(152), acknowledgedAt: ago(150), ackRecordedBy: 'CNC.OFF1', ackRecordedAt: ago(149.8) }],
         demandLetter: { letterRef: 'DL-2026-0007', legalOwner: 'Atty. R. Villanueva — Legal Department', approvedBy: 'CNC.MGR', approvedAt: ago(97), issuedAt: ago(96), file: 'DL-2026-0007-final-demand-signed.pdf', amount: 186400,
           recipient: 'Defunct Transport Ltd., Pasig City (Attn: President)', channel: 'Courier', courier: 'LBC Express', trackingNo: 'LBC 6610-0423',
-          delivery: { status: 'Delivered', at: ago(94).slice(0, 10), receivedBy: 'Security guard on duty (refused to sign — photo on file)', podFile: 'LBC-6610-0423-POD.jpg', recordedBy: 'CNC.MGR', notes: 'Account referred to Legal; client blacklisted after the 5-day demand period' } },
+          delivery: { status: 'Delivered', at: manilaDay(ago(94)), receivedBy: 'Security guard on duty (refused to sign — photo on file)', podFile: 'LBC-6610-0423-POD.jpg', recordedBy: 'CNC.MGR', notes: 'Account referred to Legal; client blacklisted after the 5-day demand period. The ₱186,400 was written off from AR and endorsed to Legal for recovery, so the AR balance is ₱0.' } },
         actions: [{ at: ago(90), action: 'Client blacklisted — referred to Legal after the demand period lapsed', by: 'CNC.MGR' },
           { at: ago(93.5), action: 'Demand letter DL-2026-0007 — delivered (received by Security guard on duty)', by: 'CNC.MGR', notes: 'LBC proof of delivery attached' },
           { at: ago(96), action: 'Demand Letter', by: 'CNC.MGR', notes: 'Demand letter approved — issued by the Legal department (DL-2026-0007, ₱186,400)', letter: 'Final demand for ₱186,400 within five (5) days of receipt.' },
           { at: ago(120), action: '2nd Reminder', by: 'system' }, { at: ago(130), action: '1st Reminder', by: 'system' }, { at: ago(150), action: 'SOA acknowledged by client', by: 'CNC.OFF1' }, { at: ago(152), action: 'SOA Sent', by: 'CNC.OFF1', notes: 'SOA-2026-00211 by courier' }] },
     ],
     ewallets: [
-      { clientCode: 'C-00123', balance: 11951.2, minimumBalance: 10000, createdAt: ago(200), createdBy: 'ACCTG', receiptNo: 'OR-MNL-00000290', clearedDate: ago(200).slice(0, 10), paymentMethod: 'Bank transfer', bankRef: 'BDO 003311', treasuryRef: 'TRS-2026-0112', treasuryConfirmedBy: 'TREAS', treasuryConfirmedAt: ago(200), walletNo: 'EW-MNL-00123' },
+      { clientCode: 'C-00123', balance: 11951.2, minimumBalance: 10000, createdAt: ago(200), createdBy: 'ACCTG', receiptNo: 'OR-MNL-00000290', clearedDate: manilaDay(ago(200)), paymentMethod: 'Bank transfer', bankRef: 'BDO 003311', treasuryRef: 'TRS-2026-0112', treasuryConfirmedBy: 'TREAS', treasuryConfirmedAt: ago(200), walletNo: 'EW-MNL-00123' },
       // Staff review 1.2: wallet numbers; replenishment reminders logged for the negative and below-minimum wallets.
-      { clientCode: 'C-00188', balance: -2500, minimumBalance: 10000, createdAt: ago(190), walletNo: 'EW-MNL-00188', lastReminderAt: ago(8), lastReminderBy: 'ACCTG' },
+      { clientCode: 'C-00188', balance: -2048.96, minimumBalance: 10000, createdAt: ago(190), walletNo: 'EW-MNL-00188', lastReminderAt: ago(8), lastReminderBy: 'ACCTG' },
       { clientCode: 'C-00201', balance: 45000, minimumBalance: 10000, createdAt: ago(170), walletNo: 'EW-CEB-00201' },
       { clientCode: 'C-00230', balance: 9398.56, minimumBalance: 10000, createdAt: ago(150), walletNo: 'EW-MNL-00230', lastReminderAt: ago(5), lastReminderBy: 'ACCTG' },
     ],
@@ -961,7 +992,7 @@ export function buildSeed(): Db {
       { id: 'EWT-3', clientCode: 'C-00230', at: ago(150), type: 'Replenishment', amount: 17000, balanceAfter: 17000, referenceType: 'Top-up', referenceId: 'OR-MNL-00000305', receiptNo: 'OR-MNL-00000305', treasuryRef: 'TRS-2026-0140', category: 'Top-up', by: 'ACCTG' },
       { id: 'EWT-4', clientCode: 'C-00230', at: ago(6), type: 'Deduction', amount: -7601.44, balanceAfter: 9398.56, referenceType: 'Debit Memo', referenceId: 'DM-000040', category: 'Rescue', by: 'system' },
       { id: 'EWT-5', clientCode: 'C-00188', at: ago(190), type: 'Replenishment', amount: 10000, balanceAfter: 10000, referenceType: 'Top-up', referenceId: 'OR-MNL-00000317', receiptNo: 'OR-MNL-00000317', treasuryRef: 'TRS-2026-0128', category: 'Top-up', by: 'ACCTG' },
-      { id: 'EWT-6', clientCode: 'C-00188', at: ago(40), type: 'Deduction', amount: -12500, balanceAfter: -2500, referenceType: 'Rescue', referenceId: 'RSC-000029', category: 'Rescue', by: 'system', reason: 'Rescue RSC-000029 charge (BR-11) — wallet allowed to go negative (BR-04)' },
+      { id: 'EWT-6', clientCode: 'C-00188', at: addHours(ago(40), -0.4), type: 'Deduction', amount: -12048.96, balanceAfter: -2048.96, referenceType: 'Rescue', referenceId: 'RSC-000029', category: 'Rescue', by: 'system', reason: 'Rescue RSC-000029 charge (BR-11) — wallet allowed to go negative (BR-04)' },
       { id: 'EWT-7', clientCode: 'C-00201', at: ago(170), type: 'Replenishment', amount: 45000, balanceAfter: 45000, referenceType: 'Top-up', referenceId: 'OR-CEB-00000040', receiptNo: 'OR-CEB-00000040', treasuryRef: 'TRS-2026-0151', category: 'Top-up', by: 'ACCTG' },
       { id: 'EWT-8', clientCode: 'C-00201', at: ago(30), type: 'Deduction', amount: -5200, balanceAfter: 39800, referenceType: 'Repair', referenceId: 'JO-MNL-000470', category: 'Repair', by: 'system', reversedById: 'EWT-9' },
       { id: 'EWT-9', clientCode: 'C-00201', at: ago(29), type: 'Reversal', amount: 5200, balanceAfter: 45000, referenceType: 'Reversal', referenceId: 'EWT-8', reversesId: 'EWT-8', category: 'Reversal', reason: 'Posted against a non-chargeable JO (JO-MNL-000470) - reversed', by: 'ACCTG' },
@@ -997,7 +1028,7 @@ export function buildSeed(): Db {
       // V1.4 row 54: completed Park & Repair — JO-MNL-000505 closed with actual cost; DM-000042 = the itemized park-out bill.
       { id: 'PF-3', chassisNo: 'VFS-TRL-0311', clientOwned: true, chassisType: 'EQ1', plateNo: 'GAB 3110', clientCode: 'C-00201', branchCode: 'MNL', parkInAt: ago(3), parkOutAt: ago(0.3), reason: 'Awaiting Repair', service: 'Park & Repair', joNo: 'JO-MNL-000505',
         dailyRate: 350, status: 'Released', inReceiptNo: 'PFR-IN-000004', outReceiptNo: 'PFR-OUT-000005', billingStatus: 'Billed', debitMemoNo: 'DM-000042', billedAmount: 6680, handlingIn: 500, handlingTiming: 'park_out',
-        repairScope: 'Replace brake lining set and one tail lamp', repairEstimate: 5000, agreementRef: 'VFS-PO-2026-118', charges: pf3Charges, dymSignoff: { by: 'DYM.MNL', at: ago(2.9) },
+        repairScope: 'Replace brake lining set and one tail lamp', repairEstimate: 5000, agreementRef: 'VFS-PO-2026-118', charges: pf3Charges, dymSignoff: { by: 'DYM.MNL', at: ago(2.9) }, dymSignoffOut: { by: 'DYM.MNL', at: addHours(ago(0.3), 0.4) }, // D23: park-in and park-out signed separately
         parkIn: { trucker: 'Visayas Haulers', truckPlateNo: 'GAB 7781', truckOrcr: 'OR 4109911 / CR 5209911', driverName: 'Rogelio Tan', driverLicenseNo: 'G05-19-224466', inspection: [{ part: 'Brake system', statusCode: 'WRN', qty: 1, chargeable: 0 }, { part: 'Lights & wiring', statusCode: 'DMG', qty: 1, chargeable: 0 }, { part: 'Tires', statusCode: 'OK', qty: 8, chargeable: 0 }], by: 'BG.MNL', signature: DEMO_SIGNATURE },
         parkOut: { trucker: 'Visayas Haulers', truckPlateNo: 'GAB 7781', truckOrcr: 'OR 4109911 / CR 5209911', driverName: 'Rogelio Tan', driverLicenseNo: 'G05-19-224466', inspection: [{ part: 'Brake system', statusCode: 'RPL', qty: 1, chargeable: 0 }, { part: 'Lights & wiring', statusCode: 'RPL', qty: 1, chargeable: 0 }, { part: 'Tires', statusCode: 'OK', qty: 8, chargeable: 0 }], by: 'BG.MNL', signature: DEMO_SIGNATURE } },
       { id: 'PF-1', chassisNo: 'MCL-TRL-0458', clientOwned: true, chassisType: 'EQ2', plateNo: 'NBC 4581', clientCode: 'C-00230', branchCode: 'MNL', parkInAt: ago(4), reason: 'Idle', service: 'Park only', dailyRate: 350, status: 'Parked',
@@ -1007,7 +1038,8 @@ export function buildSeed(): Db {
       { id: 'PF-2', chassisNo: 'ABC-CH-2210', clientOwned: true, chassisType: 'EQ1', plateNo: 'NAB 2210', clientCode: 'C-00123', branchCode: 'MNL', parkInAt: ago(20), parkOutAt: ago(12), reason: 'Client Request', service: 'Park only', dailyRate: 350, status: 'Released',
         inReceiptNo: 'PFR-IN-000001', outReceiptNo: 'PFR-OUT-000002', billingStatus: 'Billed', debitMemoNo: 'DM-000039', billedAmount: 2800,
         // V1.4 rows 21 / 23: DYM sign-off and the stored itemized bill (VAT-inclusive basis keeps DM-000039 = 8 × ₱350 = ₱2,800; no handling-in — record predates the setting).
-        dymSignoff: { by: 'DYM.MNL', at: addHours(ago(20), 1) },
+        dymSignoff: { by: 'DYM.MNL', at: addHours(ago(20), 1) }, dymSignoffOut: { by: 'DYM.MNL', at: addHours(ago(12), 0.5) }, // D23
+        handlingNote: 'Exempt — parked before the handling-in charge took effect', // D26: record predates the V1.4 handling-in setting
         charges: { handling: 0, repair: 0, park: 2800, net: 2500, vat: 300, total: 2800, interimBilled: 0, due: 2800, vatBasis: 'inclusive', repairSource: 'Park only — no repair' },
         parkIn: { trucker: 'XYZ Trucking', truckPlateNo: 'NAB 5600', truckOrcr: 'OR 4100200 / CR 5200300',driverName: 'Juan Dela Cruz', driverLicenseNo: 'N01-23-456789', inspection: [{ part: 'Tires', statusCode: 'WRN', qty: 8, chargeable: 0 }], by: 'BG.MNL' },
         parkOut: { trucker: 'XYZ Trucking', truckPlateNo: 'NAB 5600', truckOrcr: 'OR 4100200 / CR 5200300',driverName: 'Juan Dela Cruz', driverLicenseNo: 'N01-23-456789', inspection: [{ part: 'Tires', statusCode: 'OK', qty: 8, chargeable: 0 }], by: 'BG.MNL' } },
@@ -1027,14 +1059,30 @@ export function buildSeed(): Db {
     crossBranchCodes: [],
     seq: { EU: 781, GP: 2000, EIR: 500, JO: 520, RSC: 41, INV: 1200, OR: 460, CM: 10, DM: 42, PR: 210, PO: 155, RR: 60, RFP: 30, PCV: 88, CT: 70, CL: 251, WF: 10, LE: 1, SOA: 318, STK: 120,EWT: 10, HL: 1, DL: 7 },
   };
+  // Design review 25-Nov (D31): the two Delbros flatbed trailers registered with LTO (TRL-MNL-01, TRL-CEB-02) are fleet units too, so
+  // the chassis master, DCIR and Compliance dashboard count the same 62 units. Added after the registrations so they keep REG-X1 / REG-X2.
+  for (const [no, branchCode, type, since] of [['TRL-MNL-01', 'MNL', 'EQ3', 60], ['TRL-CEB-02', 'CEB', 'EQ8', 150]] as const) {
+    const reg = seedOut.registrations.find((r) => r.subjectId === no);
+    seedOut.chassis.push({ chassisNo: no, chassisType: type, plateNo: reg?.plateNo ?? '', branchCode, status: 'Available', owner: 'DELWATER', generalAssessment: 'Roadworthy', standard: 'DW',
+      statusSince: ago(since), acquisitionDate: reg?.issueDate || manilaDay(ago(400)) });
+  }
+  reconcileContractQty(seedOut); // Design review 25-Nov (D15)
+  // Design review 25-Nov (D07): an accreditation's submitted time IS its workflow's request time (one value on both screens).
+  for (const a of seedOut.accreditations) { const wf = seedOut.workflows.find((w) => w.id === a.workflowId); if (wf) { a.submittedAt = wf.requestedAt; if (a.log?.[0] && /Submitted|Resubmitted/.test(a.log[0].action)) a.log[0].at = wf.requestedAt; } }
+  // Design review 25-Nov (D30c): a rescue crew already dispatched / working puts the unit in status Rescue (as api.rescue.advance does),
+  // so the Rescue tiles and the DCIR Rescue column count RSC-000039.
+  for (const r of seedOut.rescues.filter((x) => ['Dispatched', 'In Progress'].includes(x.status))) {
+    const ch = seedOut.chassis.find((c) => c.chassisNo === r.chassisNo);
+    if (ch && ch.status === 'On Hire') { ch.status = 'Rescue'; ch.statusSince = r.dispatchedAt ?? r.requestedAt; }
+  }
   addRecordNotices(seedOut); // Staff UI changes V1.4 rows 30–31
   return seedOut;
 }
 
 /**
  * Staff UI changes V1.4 (rows 30–31): seeded notice history behind the "Notifications for this record" panels — rescue requested
- * (rule N13; urgent = SMS repeated until acknowledged) and completed (N14, client included) for RSC-000041 / RSC-000020, and the
- * cash-bond withdrawal notice (N07: Sales, C&C, Accounting, Finance) for CB-3 and CB-8. Historical notices are "Sent" (handed to the
+ * (rule N13; urgent = SMS repeated until acknowledged) and completed (N14, client included) for every rescue that reached the coordinator (D30e) — e.g. RSC-000041 / RSC-000020, and the
+ * cash-bond withdrawal notice (N07: Sales, C&C, Accounting, Finance) for CB-3, CB-8 and CB-9 (+ CB-9 approval). Historical notices are "Sent" (handed to the
  * channel); notices raised live start as "Queued" for email / SMS until the mail / SMS service reports Sent or Failed.
  */
 function addRecordNotices(d: Db) {
@@ -1049,12 +1097,40 @@ function addRecordNotices(d: Db) {
       delivery: channels.map((ch) => ({ channel: ch, state: 'Sent' as const, at: plus(at, ch === 'In-App' ? 0 : 1) })) }));
   };
   const cn = (code: string) => d.clients.find((c) => c.clientCode === code)?.clientName ?? code;
-  for (const r of d.rescues.filter((x) => ['RSC-000041', 'RSC-000020'].includes(x.rescueNo))) {
+  // Design review 25-Nov (D30e): every rescue that reached the coordinator has its request notice (N13) — RSC-000038, 39 and 40 included —
+  // plus the completion notice (N14) when completed and a cancellation notice when cancelled. The blocked request (BR-01) never left intake.
+  for (const r of d.rescues.filter((x) => x.status !== 'Blocked')) {
+    if (r.status === 'Cancelled' && r.cancelledAt) emit('N13', `Rescue cancelled: ${r.rescueNo}`, `${cn(r.clientCode)} · ${r.cancelReason ?? ''}`, `/rescue/${r.rescueNo}?n=cancelled`, r.cancelledAt, { branchCode: r.branchCode });
     emit('N13', `${r.urgent ? 'URGENT ' : ''}Rescue ${r.rescueNo}: ${cn(r.clientCode)}`, `${r.chassisNo} · ${r.locationText} · ${r.incident}`, `/rescue/${r.rescueNo}`, r.requestedAt, { branchCode: r.branchCode, urgent: r.urgent });
     if (r.status === 'Completed' && r.completedAt) emit('N14', `Rescue completed: ${r.rescueNo}`, `${cn(r.clientCode)} · total ₱${(r.total ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`, `/rescue/${r.rescueNo}`, r.completedAt, { clientCode: r.clientCode, branchCode: r.branchCode });
   }
-  for (const b of d.cashBonds.filter((x) => ['CB-3', 'CB-8'].includes(x.id))) {
+  for (const b of d.cashBonds.filter((x) => ['CB-3', 'CB-8', 'CB-9'].includes(x.id))) {
     const w = b.withdrawals[0]; if (!w) continue;
     emit('N07', `Cash bond withdrawal requested — ${b.id}`, `${cn(b.clientCode)} · ₱${w.amount.toLocaleString('en-PH')} · ${w.reason}`, `/cash-bonds?bond=${b.id}`, w.requestedAt);
+    // Design review 25-Nov (D11): CB-9 also carries its approval notice (Accounting to record the refund).
+    const wf = d.workflows.find((x) => x.id === w.workflowId);
+    const okAt = wf?.status === 'Approved' ? [...wf.steps].reverse().find((s) => s.decidedAt)?.decidedAt : undefined;
+    if (okAt) emit('N07', `Cash bond withdrawal approved — awaiting refund — ${b.id}`, `${cn(b.clientCode)} · ₱${w.amount.toLocaleString('en-PH')} · Accounting to record the refund`, `/cash-bonds?bond=${b.id}&stage=approved`, okAt);
+  }
+}
+
+/**
+ * Design review 25-Nov (D15): every unit on hire or allocated under a contract must be of a type the contract covers. The sample
+ * contracts carried 5 + 5 units of their first two types only, while the generated fleet put other types on hire (ABC had EQ3 / EQ5 / EQ6
+ * units on LTL-2026-0045 with 0 contracted). Contracted quantity per type = units in use of that type, with the rest of the contract
+ * total (unitQty) on its first rated types; the contract total is raised only if the units in use exceed it.
+ */
+function reconcileContractQty(d: Db) {
+  for (const k of d.contracts) {
+    const inUse = d.chassis.filter((c) => (c.currentContractNo === k.contractNo && ['On Hire', 'Rescue'].includes(c.status)) || (c.status === 'Allocated' && c.allocation?.contractNo === k.contractNo));
+    if (!inUse.length) continue;
+    const used: Record<string, number> = {};
+    for (const c of inUse) used[c.chassisType] = (used[c.chassisType] ?? 0) + 1;
+    const total = Math.max(k.unitQty ?? 0, inUse.length);
+    k.rates = k.rates.map((r) => ({ ...r, qty: used[r.equipmentType] ?? 0 }));
+    let left = total - inUse.length;
+    for (const r of k.rates) { if (left <= 0) break; if ((r.qty ?? 0) > 0 || k.rates.indexOf(r) < 2) { const add = Math.ceil(left / 2); r.qty = (r.qty ?? 0) + add; left -= add; } }
+    if (left > 0) k.rates[0].qty = (k.rates[0].qty ?? 0) + left;
+    k.unitQty = total;
   }
 }

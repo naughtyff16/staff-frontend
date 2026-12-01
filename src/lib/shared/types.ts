@@ -12,7 +12,7 @@ export type ChassisStatus =
   | 'Parked' | 'Unaccounted' | 'Legal' | 'Converted' | 'Sold' | 'Killed';
 export type Assessment = 'Roadworthy' | 'Unroadworthy';
 export type EwaStatus = 'Active' | 'Used' | 'Partially Used' | 'Expired' | 'Extension Pending' | 'Cancelled';
-export type JoStatus = 'Draft' | 'Approved' | 'Confirmed' | 'Ongoing' | 'On Hold' | 'Closed by R&M' | 'Closed by EIR Out';
+export type JoStatus = 'Draft' | 'Approved' | 'Confirmed' | 'Ongoing' | 'On Hold' | 'Closed by R&M' | 'Closed by EIR Out' | 'Closed by Park-out'; // D30f: client trailer left by park-out
 export type RepairCategory = 'Tires' | 'Suspension' | 'Mechanical' | 'Electrical' | 'Brakes' | 'Painting';
 export type RescueStatus = 'Requested' | 'Verified' | 'Confirmed' | 'Dispatched' | 'In Progress' | 'Completed' | 'Cancelled' | 'Blocked';
 export type InvoiceStatus = 'Draft' | 'Finalized' | 'Sent' | 'Cancelled';
@@ -220,7 +220,7 @@ export interface JobOrder {
   joNo: string; chassisNo: string; branchCode: string; source: 'Gate In' | 'Rescue' | 'Spot Repair' | 'Scheduled'; sourceRef?: string;
   categories: RepairCategory[]; notes: string; workers: string[]; status: JoStatus; isMajor: boolean; chargeable: boolean;
   spotDriver?: { name: string; license: string; truckPlate: string };
-  bom: BomLine[]; labor: { worker: string; hours: number; rate: number; date: string; shift: LaborShift }[];
+  bom: BomLine[]; labor: { worker: string; hours: number; rate: number; date: string; shift: LaborShift; /** D28: repair system worked on (optional until Q13) */ system?: string }[];
   createdAt: string; createdBy: string; approvedBy?: string; confirmedBy?: string; closedAt?: string;
   /** Staff review 1.2: planning fields, attachments, hold reason and status history (all optional; older records have none). */
   priority?: 'Normal' | 'Urgent'; targetDate?: string; estimatedCost?: number; photos?: string[];
@@ -233,6 +233,8 @@ export interface JobOrder {
   systemsClosed?: { system: RepairCategory; at: string; by: string }[];
   afterPhotos?: string[];
   eirOut?: { gatePassNo: string; eirNo: string; at: string };
+  /** Design review 25-Nov (D30f): a Park & Fix job order closes when the client trailer is parked out (no Gate Out / EIR for client units). */
+  parkOut?: { parkFixId: string; receiptNo: string; at: string };
 }
 export interface BomLine { partCode: string; description: string; qty: number; unitCost: number }
 // DBL-RM-007 shift split (windows pending Q-RM-02); legacy 'Day' / 'Night' entries read as Morning / Evening.
@@ -354,7 +356,9 @@ export interface Memo {
 export interface HoldEvent { id: string; clientCode: string; type: 'Auto Hold' | 'Manual Hold' | 'Reactivated' | 'Re-Hold'; at: string; by: string; outstanding: number; daysOverdue?: number; invoiceNo?: string; reason?: string; effectiveDate?: string; approvedBy?: string; workflowId?: string }
 /** Staff UI changes V1.4 (rows 48–49): courier / delivery evidence for an SOA or a final demand letter. */
 export interface DeliveryResult { status: 'In transit' | 'Delivered' | 'Returned'; at?: string; receivedBy?: string; podFile?: string; recordedBy?: string; notes?: string }
-export interface SoaSend { id: string; soaNo: string; at: string; by: string; channel: 'Email' | 'Courier'; to: string; trackingNo?: string; courier?: string; recipientName?: string; delivery?: DeliveryResult }
+export interface SoaSend { id: string; soaNo: string; at: string; by: string; channel: 'Email' | 'Courier'; to: string; trackingNo?: string; courier?: string; recipientName?: string; delivery?: DeliveryResult;
+  /** Design review 25-Nov (D18): what this numbered statement showed when it was sent, and its own acknowledgment. */
+  asOf?: string; balance?: number; overdue?: number; lineCount?: number; acknowledgedAt?: string; ackRecordedBy?: string; ackRecordedAt?: string }
 /** Row 49 (CNC-006): the final demand letter issued by the Legal department — the last collection step. */
 export interface DemandLetterRecord { letterRef: string; legalOwner: string; approvedBy?: string; approvedAt?: string; issuedAt: string; file?: string; amount: number; recipient: string; channel: 'Courier' | 'Personal service' | 'Registered mail'; courier?: string; trackingNo?: string; delivery: DeliveryResult }
 export interface CollectionCase { clientCode: string; stage: CollectionStage; stageChangedAt?: string; nextActionDue?: string; actions: { at: string; action: string; by: string; notes?: string; letter?: string }[]; soaSends?: SoaSend[]; acknowledgedAt?: string; pendingWorkflowId?: string;
@@ -428,6 +432,9 @@ export interface ParkFixRecord { id: string; chassisNo: string; clientCode: stri
   handlingIn?: number; handlingTiming?: 'park_in' | 'park_out'; handlingDmNo?: string;
   charges?: { handling: number; repair: number; park: number; net: number; vat: number; total: number; interimBilled: number; due: number; vatBasis: 'inclusive' | 'exclusive'; repairSource?: string };
   dymSignoff?: { by: string; at: string; note?: string }; interimBilled?: number;
+  /** Design review 25-Nov: D23 the DYM sign-off given at PARK-OUT (dymSignoff = the park-in one); D25 prints counted per receipt;
+   *  D26 why no handling-in was charged on this record (e.g. parked before the charge took effect). */
+  dymSignoffOut?: { by: string; at: string; note?: string }; printsIn?: number; printsOut?: number; handlingNote?: string;
   rateOverrideReason?: string; inReceiptNo?: string; outReceiptNo?: string; reprintCount?: number;
   parkIn?: ParkFixGate; parkOut?: ParkFixGate; billingStatus?: 'Unbilled' | 'Billed'; debitMemoNo?: string; billedAmount?: number;
   /** Staff review 1.2: Park & Repair scope / estimate and the client's parking agreement reference. */

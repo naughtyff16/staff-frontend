@@ -27,7 +27,7 @@ export interface Db {
 }
 
 const KEY = 'delbros.mockdb.v4';
-export const DB_VERSION = 16; // 2026-11-24: Staff UI changes V1.4 data (v15 = staff review 1.2); reloads the mock DB once
+export const DB_VERSION = 17; // 2026-11-30: design review 25-Nov data fixes (v16 = Staff UI changes V1.4, v15 = staff review 1.2); reloads the mock DB once
 
 function load(): Db {
   try {

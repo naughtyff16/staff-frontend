@@ -220,7 +220,10 @@ export function AgingPage() {
   const data = useData(['aging', f.asOf, f.includeZero], () => api.credit.aging({ asOf: f.asOf, includeZero: f.includeZero }));
   const nav = useNavigate();
   const { can } = useAuth();
-  const { userName, branchOptions, ref } = useRefLookups();
+  const { userName, branchOptions, ref, setting } = useRefLookups();
+  // Design review 25-Nov (D17): tier text built from the live settings (not hard-coded), incl. how the ₱500k–₱1M gap is routed.
+  const k = (n: unknown) => `₱${Number(n).toLocaleString('en-PH')}`;
+  const tierText = `Tier 1 up to ${k(setting('cnc.tier1_max') ?? 100000)} · Tier 2 up to ${k(setting('cnc.tier2_max') ?? 500000)} · Tier 3 from ${k(setting('cnc.tier3_min') ?? 1000000)}; the gap between goes to ${setting('cnc.gap_policy') === 'use_tier2' ? 'Tier 2' : 'Tier 3'} (amounts and gap rule pending Delbros confirmation)`;
   const [next, setNext] = useState<{ code: string; name: string; from: CollectionStage; to: CollectionStage; total: number; notes: string } | null>(null);
   const [hist, setHist] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
@@ -260,7 +263,8 @@ export function AgingPage() {
         {r.dmFromWallet ? <p>DM paid from e-wallet {formatPhp(r.dmFromWallet)}</p> : null}</div></div>; } },
     { accessorKey: 'stage', header: 'Stage / SOA', meta: { wrap: true }, cell: (c) => { const r = c.row.original; const w = soaWindow(r.acknowledgedAt); return <div className="min-w-44 text-xs">
       <div className="flex flex-wrap items-center gap-1"><StatusBadge domain="collection" value={c.getValue<string>()} />{r.actionOverdueDays > 0 && <Badge tone="danger" dot={false}>Overdue {r.actionOverdueDays}d</Badge>}</div>
-      {r.pendingDemand && <p className="mt-0.5 text-warning">Demand letter awaiting approval</p>}{r.nextActionDue && <p className="mt-0.5 text-muted">Next action {formatDate(r.nextActionDue)}</p>}
+      {r.pendingDemand && <p className="mt-0.5 text-warning">Demand letter awaiting approval</p>}
+      {r.demandLetter && <p className="mt-0.5 text-ink-2">{r.demandLetter.letterRef} issued {formatDate(r.demandLetter.issuedAt)} by {r.demandLetter.legalOwner} · {formatPhp(r.demandLetter.amount)} demanded{!r.total ? ' · with Legal (written off from AR)' : ''}</p>}{r.nextActionDue && <p className="mt-0.5 text-muted">Next action {formatDate(r.nextActionDue)}</p>}
       <p className="mt-0.5 text-muted">{r.lastSoaSentAt ? `SOA ${formatDate(r.lastSoaSentAt)} · ${r.acknowledgedAt ? `ack ${formatDate(r.acknowledgedAt)} · ${w.status === 'Within window' ? `${w.daysLeft}d left` : w.status}` : 'not acknowledged'}` : 'SOA not sent'}</p>
       <p className="mt-0.5 text-muted">Owner {r.owner ? userName(r.owner) : '—'} · last contact {r.lastContactAt ? formatDate(r.lastContactAt) : '—'}</p>
       {r.promiseToPay && <p className={cn('mt-0.5', r.promiseToPay.date < today() ? 'font-medium text-danger' : 'text-success')}>Promise to pay {formatPhp(r.promiseToPay.amount)} by {formatDate(r.promiseToPay.date)}{r.promiseToPay.date < today() ? ' — broken' : ''}</p>}</div>; } },
@@ -272,7 +276,7 @@ export function AgingPage() {
   if (forbidden) return <><PageHeader title="Aging receivables & collection" meta={<ScreenTag id="SCR-39" />} /><Card><EmptyState title="You don't have access to Aging & Collection" hint="Ask your administrator for the cnc.aging permission (C&C, Accounting, Treasury, Finance)." icon={<ShieldOff className="size-6" />} /></Card></>;
   return (
     <>
-      <PageHeader title="Aging receivables & collection" meta={<ScreenTag id="SCR-39" />} description="Portfolio aging (DBL-RPT-015 / DBL-CNC-005), the collection ladder SOA → 1st reminder (day 5) → 2nd reminder → demand letter (DBL-CNC-006), and tiered hold reactivation (₱100k / ₱500k / ₱1M+)."
+      <PageHeader title="Aging receivables & collection" meta={<ScreenTag id="SCR-39" />} description={`Portfolio aging (DBL-RPT-015 / DBL-CNC-005), the collection ladder SOA → 1st reminder (day 5) → 2nd reminder → demand letter (DBL-CNC-006), and tiered hold reactivation: ${tierText}.`}
         actions={<div className="flex gap-2"><Button variant="secondary" icon={<Download className="size-4" />} onClick={exportXls}>Export Excel</Button><Button variant="secondary" icon={<Printer className="size-4" />} disabled={!d} onClick={() => setPrinting(true)}>Print / PDF</Button></div>} />
       {/* Print copy: landscape report document (header, scope, summary, buckets, by branch, every filtered client, totals) — not the screen. */}
       {d && (() => {
@@ -337,7 +341,7 @@ export function AgingPage() {
           <Select aria-label="Bucket" wrapperClassName="w-40" value={f.bucket} onChange={(e) => setF({ ...f, bucket: e.target.value })} placeholder="Any bucket" options={BUCKETS.map(([k, l]) => ({ value: k, label: `Has ${l}` }))} />
         </div>} />
       <p className="mt-2 text-xs text-muted">
-        Showing {f.includeZero ? 'all' : `clients with an outstanding balance (${d?.withBalance ?? '—'} of ${d?.clientCount ?? '—'})`}. <button className="text-brand-600 hover:underline" onClick={() => setF({ ...f, includeZero: !f.includeZero })}>{f.includeZero ? 'Hide zero-balance clients' : 'Include zero-balance clients'}</button>.
+        Showing {f.includeZero ? 'all' : `clients with an outstanding balance (${d?.withBalance ?? '—'} of ${d?.clientCount ?? '—'}), plus any client at the Demand letter stage`}. <button className="text-brand-600 hover:underline" onClick={() => setF({ ...f, includeZero: !f.includeZero })}>{f.includeZero ? 'Hide zero-balance clients' : 'Include zero-balance clients'}</button>.
         {f.asOf !== today() && ' As-of view re-buckets invoices issued by that date using current balances.'} The lines under each Total are for reference and are not in the AR total (open invoice balances only): the e-wallet balance (a separate prepaid fund), approved credit memos not yet applied to an invoice, debit memos posted outside an invoice, and debit memos already paid from the e-wallet. Whether posted memos should count in AR <Badge tone="warning" dot={false}>pending decision</Badge>. Buckets use the invoice due date (invoice date + credit term); the SOA column shows the acknowledgment-based 30-day window — which clock governs aging and the auto-hold <Badge tone="warning" dot={false}>pending decision</Badge>. Classification comes from the client's Legal / Collection-agency flags (other classes pending confirmation).
       </p>
       <Drawer open={!!h} onClose={() => setHist(null)} title={`Collection history — ${h?.clientName ?? ''}`}>
@@ -431,15 +435,18 @@ export function SoaPage() {
   );
   return (
     <>
-      <PageHeader breadcrumb={<Crumb items={[{ to: '/credit/aging', label: 'Aging' }, { to: `/credit/status?client=${code}`, label: s.client.clientName }, { label: 'SOA' }]} />} title={`Statement of account — ${s.client.clientName}`} meta={<ScreenTag id="SCR-39" />} description={`${s.soaNo} · as of ${formatDateTime(s.asOf)} · transaction ledger with running balance`}
+      <PageHeader breadcrumb={<Crumb items={[{ to: '/credit/aging', label: 'Aging' }, { to: `/credit/status?client=${code}`, label: s.client.clientName }, { label: 'SOA' }]} />} title={`Statement of account — ${s.client.clientName}`} meta={<ScreenTag id="SCR-39" />} description={`Today's statement (draft — not sent yet; it gets number ${s.soaNo} when sent) · as of ${formatDateTime(s.asOf)} · transaction ledger with running balance${s.lastSent ? ` · last sent: ${s.lastSent.soaNo} on ${formatDate(s.lastSent.at)}` : ''}`}
         actions={<div className="flex flex-wrap gap-2">
           {can('cnc.aging', 'edit') && <Button variant="secondary" icon={<Mail className="size-4" />} onClick={() => setSend({ channel: 'Email', to: s.contactEmail, trackingNo: '' })}>Send SOA</Button>}
           {can('cnc.aging', 'edit') && !!s.sends.length && <Button variant="secondary" onClick={() => setAck(today())}>Record acknowledgment</Button>}
           <Button icon={<Printer className="size-4" />} onClick={() => setPrint(true)}>Print / PDF</Button></div>} />
       {!s.acknowledgedAt && !!s.sends.length && <Banner tone="info" className="mb-4">Sent {formatDate(s.sends[0].at)} — awaiting client acknowledgment; the 30-day payment window starts at acknowledgment. Whether the SOA is a draft until acknowledged is pending confirmation.</Banner>}
-      <Card><DocHeader title="STATEMENT OF ACCOUNT" no={s.soaNo} date={formatDate(s.asOf)} /><Body /></Card>
-      <Card className="mt-5"><CardHeader title="Send log" description="Who sent the SOA, when and by which channel" />
-        {s.sends.length ? <DataTable data={s.sends} searchable={false} columns={[{ accessorKey: 'at', header: 'Sent', cell: (c) => formatDateTime(c.getValue<string>()) }, { accessorKey: 'soaNo', header: 'SOA no.' }, { accessorKey: 'channel', header: 'Channel' },
+      <Card><DocHeader title="STATEMENT OF ACCOUNT" no={`${s.soaNo} (draft — number given when sent)`} date={formatDate(s.asOf)} /><Body /></Card>
+      <Card className="mt-5"><CardHeader title="Send log" description="Every sent SOA keeps its own number, what it showed when sent, and its own acknowledgment" />
+        {s.sends.length ? <DataTable data={s.sends} searchable={false} columns={[{ accessorKey: 'at', header: 'Sent', cell: (c) => formatDateTime(c.getValue<string>()) }, { accessorKey: 'soaNo', header: 'SOA no.' },
+          // Design review 25-Nov (D18): the statement as sent (as-of, balance, overdue) — today's draft above does not change it.
+          { accessorKey: 'balance', header: 'Statement as sent', meta: { align: 'right' }, cell: (c) => { const x = c.row.original; return x.balance != null ? <span className="whitespace-nowrap">{formatPhp(x.balance)}<span className="block text-xs text-muted">{x.overdue ? `overdue ${formatPhp(x.overdue)} · ` : ''}as of {formatDate(x.asOf ?? x.at)}</span></span> : <span className="text-xs text-muted">—</span>; } },
+          { accessorKey: 'channel', header: 'Channel' },
           { accessorKey: 'to', header: 'To', cell: (c) => <span>{c.getValue<string>()}{c.row.original.recipientName && <span className="block text-xs text-muted">Attn: {c.row.original.recipientName}</span>}</span> },
           { accessorKey: 'trackingNo', header: 'Courier / tracking', cell: (c) => (c.row.original.channel === 'Courier' ? <span className="whitespace-nowrap">{c.row.original.courier ?? 'Courier'}<span className="block font-mono text-xs text-muted">{c.getValue<string>() ?? '—'}</span></span> : '—') },
           // V1.4 row 48 (CNC-005): the courier result — delivered / returned, date, who received it and the proof of delivery.
@@ -449,7 +456,13 @@ export function SoaPage() {
           { accessorKey: 'by', header: 'By', cell: (c) => userName(c.getValue<string>()) }]} />
           : <p className="text-sm text-muted">Not sent yet. Use “Send SOA” to email or courier it.</p>}
       </Card>
-      <PrintPreview open={print} onClose={() => setPrint(false)} title={s.soaNo}><DocHeader title="STATEMENT OF ACCOUNT" no={s.soaNo} date={formatDate(s.asOf)} /><Body /><DocFooter copy="CLIENT COPY" /></PrintPreview>
+      {/* Design review 25-Nov (D18): acknowledgment log — one line per sent SOA. */}
+      {!!s.sends.length && <Card className="mt-5"><CardHeader title="Acknowledgment log" description="When the client acknowledged each SOA (the 30-day payment window starts at acknowledgment) and who recorded it" />
+        <DataTable data={s.sends} searchable={false} columns={[{ accessorKey: 'soaNo', header: 'SOA no.' }, { accessorKey: 'at', header: 'Sent', cell: (c) => formatDate(c.getValue<string>()) },
+          { accessorKey: 'acknowledgedAt', header: 'Acknowledged by client', cell: (c) => (c.getValue() ? formatDate(c.getValue<string>()) : <Badge tone="warning">Not acknowledged</Badge>) },
+          { accessorKey: 'ackRecordedBy', header: 'Recorded by', cell: (c) => (c.getValue() ? <span>{userName(c.getValue<string>())}{c.row.original.ackRecordedAt && <span className="block text-xs text-muted">{formatDateTime(c.row.original.ackRecordedAt)}</span>}</span> : '—') }]} />
+      </Card>}
+      <PrintPreview open={print} onClose={() => setPrint(false)} title={`${s.soaNo} (draft)`}><DocHeader title="STATEMENT OF ACCOUNT" no={`${s.soaNo} — DRAFT (number given when sent)`} date={formatDate(s.asOf)} /><Body /><DocFooter copy="CLIENT COPY" /></PrintPreview>
       <Modal open={!!send} onClose={() => setSend(null)} title="Send statement of account" description="Logged with who, when and channel. The first send moves the collection stage to “SOA Sent”."
         footer={<><Button variant="secondary" onClick={() => setSend(null)}>Cancel</Button><Button loading={snd.isPending} disabled={!send?.to.trim()} onClick={() => snd.mutate(undefined)}>Send</Button></>}>
         {send && <Stack>

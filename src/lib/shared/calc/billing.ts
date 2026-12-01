@@ -53,7 +53,7 @@ export function memoApprovalChain(type: 'Credit' | 'Debit', category?: string) {
   if (type === 'Credit' && category === 'Late-encoding correction') return [{ label: 'Deputy Yard Manager', roles: ['DYM'] as const }, { label: 'Treasury', roles: ['TREASURY'] as const }];
   return [{ label: 'Finance Manager', roles: ['FINANCE_MANAGER'] as const }];
 }
-/** DM cost breakdown total (labor + parts + travel + service + input tax). */
+/** DM cost breakdown total (labor + parts + travel + service + output VAT; field name inputTax kept for stored data). */
 export const debitMemoTotal = (b: { labor: number; parts: number; travel: number; service: number; inputTax: number }) => round2((b.labor || 0) + (b.parts || 0) + (b.travel || 0) + (b.service || 0) + (b.inputTax || 0));
 
 export function invoiceTotals(lineAmounts: number[], vatPct = 0.12) {

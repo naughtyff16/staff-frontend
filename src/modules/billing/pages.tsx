@@ -729,7 +729,7 @@ function MemoDocument({ m }: { m: MemoDetail }) {
       <p><strong>Client:</strong> {m.client?.billingName ?? m.clientName} ({m.clientCode}) · TIN {m.client?.tin ?? '—'}</p>
       <p><strong>Reference:</strong> {[m.referenceInvoiceNo && `Invoice ${m.referenceInvoiceNo}`, m.joNo && `Job Order ${m.joNo}`, m.rescueNo && `Rescue ${m.rescueNo}`, m.referenceType === 'Receipt' && `Receipt ${m.referenceId}`].filter(Boolean).join(' · ') || '—'}</p>
       <p className="mt-2"><strong>Reason:</strong> {stripCodes(m.reason)}</p>
-      {b && <table className="mt-2 w-full border border-black/50"><tbody>{([['Labor', b.labor], ['Parts', b.parts], ['Travel', b.travel], ['Service charge', b.service], ['Input tax', b.inputTax]] as const).map(([k, v]) => <tr key={k}><td className="border border-black/30 px-1 py-0.5">{k}</td><td className="border border-black/30 px-1 py-0.5 text-right">{formatPhp(v)}</td></tr>)}</tbody></table>}
+      {b && <table className="mt-2 w-full border border-black/50"><tbody>{([['Labor', b.labor], ['Parts', b.parts], ['Travel', b.travel], ['Service charge', b.service], ['Output VAT (12%)', b.inputTax]] as const).map(([k, v]) => <tr key={k}><td className="border border-black/30 px-1 py-0.5">{k}</td><td className="border border-black/30 px-1 py-0.5 text-right">{formatPhp(v)}</td></tr>)}</tbody></table>}
       <p className="mt-2 flex justify-between border-t border-black pt-1 font-bold"><span>{m.type === 'Credit' ? 'TOTAL CREDIT' : 'TOTAL CHARGE'}</span><span>{formatPhp(m.amount)}</span></p>
       <p className="mt-1"><strong>Amount in words:</strong> {amountInWords(m.amount)}</p>
       <p className="mt-1 text-[10px]">Supporting evidence: {(m.evidence ?? []).join(', ') || '—'} · Approval: {(m.approvalChain ?? []).join(' → ')}</p>
@@ -806,7 +806,7 @@ function MemoFormModal({ open, onClose, initial }: { open: boolean; onClose: () 
           <FormGrid cols={4}>
             <MoneyInput label="Labor" value={v.breakdown.labor || ''} onChange={bset('labor')} /><MoneyInput label="Parts" value={v.breakdown.parts || ''} onChange={bset('parts')} />
             <MoneyInput label="Travel" value={v.breakdown.travel || ''} onChange={bset('travel')} /><MoneyInput label="Service charge" value={v.breakdown.service || ''} onChange={bset('service')} />
-            <MoneyInput label="Input tax" value={v.breakdown.inputTax || ''} onChange={bset('inputTax')} /><Field2 label="Total">{formatPhp(amount)}</Field2>
+            <MoneyInput label="Output VAT (12%)" value={v.breakdown.inputTax || ''} onChange={bset('inputTax')} /><Field2 label="Total">{formatPhp(amount)}</Field2>
           </FormGrid>
           <FormGrid cols={2} className="mt-3">
             <Select label="Linked Job Order" required={v.category === 'Repair cost'} value={v.joNo} onChange={(ev) => setV({ ...v, joNo: ev.target.value })} placeholder="None" options={(links.data?.jos ?? []).map((j) => ({ value: j.joNo, label: `${j.joNo} · ${j.chassisNo} · ${j.status}${j.chargeable ? ' · chargeable' : ''}` }))} error={e('link') ?? fieldError(save.error, 'joNo')} />
@@ -873,7 +873,7 @@ function MemoDetailModal({ no, onClose, onEdit }: { no: string; onClose: () => v
             ...(m.jo && m.category === 'Repair cost' && m.status === 'Draft' ? [{ label: 'Job order status', value: <>{m.jo.status}{!m.jo.status.startsWith('Closed') && <p className="text-xs text-warning">Submit once the JO is closed with its Accomplishment Report</p>}</> }] : []),
           ]} />
           <p className="text-sm"><span className="text-muted">Reason:</span> {stripCodes(m.reason)}</p>
-          {b && <table className="w-full text-[13px]"><thead className="bg-surface-alt text-[11px] uppercase text-muted"><tr>{['Labor', 'Parts', 'Travel', 'Service', 'Input tax', 'Total'].map((h) => <th key={h} className="px-2 py-2 text-right">{h}</th>)}</tr></thead>
+          {b && <table className="w-full text-[13px]"><thead className="bg-surface-alt text-[11px] uppercase text-muted"><tr>{['Labor', 'Parts', 'Travel', 'Service', 'Output VAT (12%)', 'Total'].map((h) => <th key={h} className="px-2 py-2 text-right">{h}</th>)}</tr></thead>
             <tbody><tr>{[b.labor, b.parts, b.travel, b.service, b.inputTax, debitMemoTotal(b)].map((x, k) => <td key={k} className="px-2 py-1.5 text-right tabular">{formatPhp(x)}</td>)}</tr></tbody></table>}
           {m.rescue && !b && <p className="text-sm text-muted">Cost breakdown (travel, tire, parts, 10% service, 12% VAT) is on the rescue record <Link className="text-brand-600 hover:underline" to={`/rescue/${m.rescue.rescueNo}`}>{m.rescue.rescueNo}</Link> — total {formatPhp(m.rescue.total)}.</p>}
           <div className="grid gap-4 md:grid-cols-2">

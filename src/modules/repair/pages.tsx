@@ -12,6 +12,8 @@ import { errMessage, fieldError, useAction, useData, useRefLookups } from '../..
 import { CreditGateBanner, Crumb } from '../../shared/components';
 
 const JO_FLOW = ['Draft', 'Approved', 'Confirmed', 'Ongoing', 'Closed by R&M', 'Closed by EIR Out'];
+// D30f: Park & Fix job orders end at 'Closed by Park-out' (client trailers never pass Gate Out).
+const flowOf = (j: { sourceRef?: string; status: string }) => (j.status === 'Closed by Park-out' || /^PF-/.test(j.sourceRef ?? '') ? [...JO_FLOW.slice(0, 5), 'Closed by Park-out'] : JO_FLOW);
 const SHIFTS: LaborShift[] = ['Morning', 'Afternoon', 'Evening'];
 const JO_SOURCES: JobOrder['source'][] = ['Gate In', 'Rescue', 'Spot Repair', 'Scheduled'];
 /** Review 1.2: what each source means and what it adds on the form. */
@@ -49,7 +51,9 @@ export function JobOrderListPage() {
   const cols: ColumnDef<Row>[] = [
     { accessorKey: 'joNo', header: 'JO no.', cell: (c) => <Link className="whitespace-nowrap font-mono font-medium text-brand-600 hover:underline" to={`/repair/jo/${c.getValue<string>()}`} onClick={(e) => e.stopPropagation()}>{c.getValue<string>()}</Link> },
     { accessorKey: 'branchCode', header: 'Branch' },
-    { accessorKey: 'chassisNo', header: 'Chassis', cell: (c) => <span className="flex flex-col whitespace-nowrap"><span className="font-mono">{c.getValue<string>()}</span><span className="text-xs text-muted">{c.row.original.chassisStatus ?? ''}</span></span> },
+    // Design review 25-Nov (D27): after Closed by R&M the unit waits for the quality sign-off — say so instead of the raw Breakdown / In Repair status.
+    { accessorKey: 'chassisNo', header: 'Chassis', cell: (c) => { const r = c.row.original; const tqs = r.status === 'Closed by R&M' && ['Breakdown', 'In Repair'].includes(r.chassisStatus ?? '');
+      return <span className="flex flex-col whitespace-nowrap"><span className="font-mono">{c.getValue<string>()}</span>{tqs ? <span className="text-xs font-medium text-success" title="Repairs closed; awaiting the TQS sign-off on the Allocation board before the unit is Available">Ready for sign-off (TQS)</span> : <span className="text-xs text-muted">{r.chassisStatus ?? ''}</span>}</span>; } },
     { accessorKey: 'clientName', header: 'Client / chargeable', cell: (c) => <span className="flex flex-col items-start gap-0.5"><span className="whitespace-nowrap">{c.row.original.clientName ?? '—'}{c.row.original.clientCode && <span className="ml-1 font-mono text-xs text-muted">{c.row.original.clientCode}</span>}</span>{c.row.original.chargeable && <Badge tone="warning" dot={false}>Chargeable</Badge>}</span> },
     { accessorKey: 'source', header: 'Source' },
     { accessorKey: 'categories', header: 'Repair systems', cell: (c) => <div className="flex flex-wrap gap-1">{c.getValue<string[]>().map((x) => <Badge key={x} tone="neutral" dot={false}>{x}</Badge>)}</div> },
@@ -70,7 +74,7 @@ export function JobOrderListPage() {
       <DataTable data={data.data} loading={data.isLoading} columns={cols} onRowClick={(r) => nav(`/repair/jo/${r.joNo}`)} exportName="job-orders" emptyTitle="No job orders match the filters" emptyHint="Change the status or branch filter."
         toolbar={<>
           <Select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="All branches" options={branchOptions} />
-          <Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)} placeholder="All statuses" options={[...JO_FLOW, 'On Hold'].map((s) => ({ value: s, label: s }))} />
+          <Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)} placeholder="All statuses" options={[...JO_FLOW, 'Closed by Park-out', 'On Hold'].map((s) => ({ value: s, label: s }))} />
           <Select aria-label="Source" value={x.source} onChange={(e) => setX({ ...x, source: e.target.value })} placeholder="All sources" options={JO_SOURCES.map((s) => ({ value: s, label: s }))} />
           <Select aria-label="Repair system" value={x.category} onChange={(e) => setX({ ...x, category: e.target.value })} placeholder="All repair systems" options={REPAIR_CATEGORIES.map((s) => ({ value: s, label: s }))} />
           <Select aria-label="Major / Minor" value={x.major} onChange={(e) => setX({ ...x, major: e.target.value })} placeholder="Major and Minor" options={[{ value: 'yes', label: 'Major only' }, { value: 'no', label: 'Minor only' }]} />
@@ -202,7 +206,7 @@ export function JobOrderDetailPage() {
   const [tab, setTab] = useState('bom');
   const [lines, setLines] = useState<{ partCode: string; qty: number }[]>([{ partCode: '', qty: 1 }]);
   const [whPick, setWh] = useState('');
-  const [labor, setLabor] = useState({ worker: '', hours: 1, rate: 95, shift: 'Morning' as LaborShift });
+  const [labor, setLabor] = useState({ worker: '', hours: 1, rate: 95, shift: 'Morning' as LaborShift, date: todayManila(), system: '' }); // D28
   const [holdOpen, setHoldOpen] = useState(false);
   const tr = useAction((a: { action: 'approve' | 'start' | 'hold' | 'resume' | 'close-rm'; reason?: string }) => api.repair.transition(no, a.action, a.reason), { success: (j) => `Job order is now ${j.status}`, onSuccess: () => setHoldOpen(false) });
   // V1.4 rows 32–33: per-system closure and Close by R&M with after-repair photos (rules are proposed settings).
@@ -224,8 +228,11 @@ export function JobOrderDetailPage() {
   const sourceLink = jo.sourceRef && /^RSC-/.test(jo.sourceRef) ? `/rescue/${jo.sourceRef}` : jo.sourceRef && /^EIR-/.test(jo.sourceRef) ? `/gate/eir?q=${jo.sourceRef}` : undefined;
   const parts = jo.bom.reduce((a, b) => a + b.qty * b.unitCost, 0);
   const laborCost = jo.labor.reduce((a, l) => a + l.hours * l.rate, 0);
+  // D28: crew list for the laborer picker — this JO's assigned workers first, then the branch crews (until the HR / laborer master, Q-RM-01).
+  const crewList = [...new Set([...jo.workers, ...jo.labor.map((l) => l.worker), ...['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J'].map((x) => `Laborer ${x}`)])].filter(Boolean);
   const canBom = ['Approved', 'Confirmed', 'Ongoing', 'On Hold'].includes(jo.status);
-  const idx = JO_FLOW.indexOf(jo.status);
+  const flow = flowOf(jo);
+  const idx = flow.indexOf(jo.status);
   const partOpts = (ref?.parts ?? []).map((p) => ({ value: p.partCode, label: `${p.partCode} — ${p.description}` }));
   return (
     <>
@@ -235,12 +242,12 @@ export function JobOrderDetailPage() {
         actions={<>
           {jo.status === 'Draft' && can('repair.jo', 'approve') && <Button icon={<ShieldCheck className="size-4" />} loading={tr.isPending} onClick={() => tr.mutate({ action: 'approve' })} title="Approved by the Branch Generalist lead">Approve job order</Button>}
           {jo.status === 'Confirmed' && <Button icon={<Play className="size-4" />} onClick={() => tr.mutate({ action: 'start' })}>Start work</Button>}
-          {jo.status === 'Ongoing' && <><Button variant="secondary" icon={<Pause className="size-4" />} onClick={() => setHoldOpen(true)}>Put on hold</Button><Button variant="success" icon={<CircleCheck className="size-4" />} onClick={() => { setAfter([]); setCloseOpen(true); }}>Close by R&amp;M…</Button></>}
+          {jo.status === 'Ongoing' && <><Button variant="secondary" icon={<Pause className="size-4" />} onClick={() => setHoldOpen(true)}>Put On Hold</Button><Button variant="success" icon={<CircleCheck className="size-4" />} onClick={() => { setAfter([]); setCloseOpen(true); }}>Close by R&amp;M…</Button></>}
           {jo.status === 'On Hold' && <Button icon={<Play className="size-4" />} onClick={() => tr.mutate({ action: 'resume' })}>Resume</Button>}
         </>} />
-      <ConfirmDialog open={holdOpen} onClose={() => setHoldOpen(false)} requireReason title={`Put ${jo.joNo} on hold?`} confirmLabel="Put on hold" loading={tr.isPending}
+      <ConfirmDialog open={holdOpen} onClose={() => setHoldOpen(false)} requireReason title={`Put ${jo.joNo} On Hold?`} confirmLabel="Put On Hold" loading={tr.isPending}
         message="Give the reason (e.g. waiting for parts, waiting for client approval). It shows on the job order and in its status history." onConfirm={(reason) => tr.mutate({ action: 'hold', reason })} />
-      {jo.status === 'On Hold' && <Banner tone="warning" className="mb-4" title="On hold">{jo.holdReason ?? 'Reason not recorded.'}</Banner>}
+      {jo.status === 'On Hold' && <Banner tone="warning" className="mb-4" title="On Hold">{jo.holdReason ?? 'Reason not recorded.'}</Banner>}
       {/* V1.4 rows 32–33: Close by R&M — every repair system closed (per-system rule) and the after-repair photos. */}
       <Modal open={closeOpen} onClose={() => setCloseOpen(false)} title={`Close ${jo.joNo} by R&M`} description="Repairs complete — the unit then waits for the quality sign-off (TQS) before it becomes Available."
         footer={<><Button variant="secondary" onClick={() => setCloseOpen(false)}>Cancel</Button><Button variant="success" loading={closeRm.isPending} disabled={(perSystem && jo.categories.some((s) => !jo.systemsClosed?.some((x) => x.system === s))) || (photoRequired && !after.length)} onClick={() => closeRm.mutate(undefined)}>Close by R&amp;M</Button></>}>
@@ -256,9 +263,9 @@ export function JobOrderDetailPage() {
             <p className="text-xs text-muted">Kept on the completed job order beside the before (damage) photos. {photoRequired ? 'Required by the proposed rule.' : 'Optional.'}</p></div>
         </Stack>
       </Modal>
-      <ol className="mb-5 flex flex-wrap gap-2">{JO_FLOW.map((s, i) => <li key={s} className={cn('rounded-full border px-3 py-1 text-xs font-medium', i < idx ? 'border-success-line bg-success-bg text-success' : i === idx ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-line text-muted')}>{s}</li>)}</ol>
+      <ol className="mb-5 flex flex-wrap gap-2">{flow.map((s, i) => <li key={s} className={cn('rounded-full border px-3 py-1 text-xs font-medium', i < idx ? 'border-success-line bg-success-bg text-success' : i === idx ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-line text-muted')}>{s}</li>)}</ol>
       {jo.status === 'Approved' && <Banner tone="info" className="mb-4">Waiting for DYM confirmation in My Approvals.</Banner>}
-      {jo.status === 'Closed by R&M' && <Banner tone="success" className="mb-4">Repairs verified complete. The JO closes automatically as “Closed by EIR Out” when the chassis next leaves the gate and is billed. Additional work needs a new JO.</Banner>}
+      {jo.status === 'Closed by R&M' && <Banner tone="success" className="mb-4">{/^PF-/.test(jo.sourceRef ?? '') ? `Repairs verified complete. This is a Park & Fix job order (${jo.sourceRef}) for a client trailer: it closes automatically as “Closed by Park-out” when the trailer is parked out and billed. Additional work needs a new JO.` : 'Repairs verified complete. The JO closes automatically as “Closed by EIR Out” when the chassis next leaves the gate and is billed. Additional work needs a new JO.'}</Banner>}
       <div className="mb-5 grid items-start gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader title="Job order" />
@@ -304,6 +311,7 @@ export function JobOrderDetailPage() {
           <CardHeader title="Closure & billing trail" />
           <KeyValueGrid cols={2} items={[
             { label: 'Closed by R&M', value: jo.closedAt ? formatDateTime(jo.closedAt) : '—' },
+            jo.parkOut || /^PF-/.test(jo.sourceRef ?? '') ? { label: 'Closed by Park-out (departure)', value: jo.parkOut ? <span><Link className="font-mono text-brand-600 hover:underline" to="/allocation/park-fix">{jo.parkOut.receiptNo}</Link> · {jo.parkOut.parkFixId} · {formatDateTime(jo.parkOut.at)}</span> : 'Waits for the park-out of the trailer' } :
             { label: 'Closed by EIR Out (departure)', value: jo.eirOut ? <span><Link className="font-mono text-brand-600 hover:underline" to={`/gate/eir?q=${jo.eirOut.eirNo}`}>{jo.eirOut.eirNo}</Link> · <span className="font-mono">{jo.eirOut.gatePassNo}</span> · {formatDateTime(jo.eirOut.at)}</span> : jo.status === 'Closed by EIR Out' ? 'Departure not recorded (older record)' : 'Waits for the next Gate Out of the chassis' },
             { label: 'Final cost (parts + labor)', value: formatPhp(parts + laborCost) },
             { label: 'Billed memo', value: !jo.chargeable ? 'Not chargeable — Delbros cost' : debitMemos.length ? <span>{debitMemos.map((m) => <Link key={m.memoNo} className="mr-2 font-mono text-brand-600 hover:underline" to={`/billing/memos?memo=${m.memoNo}`}>{m.memoNo} · {formatPhp(m.amount)} ({m.status})</Link>)}</span> : <span className="text-warning">Chargeable — no Debit Memo yet</span> },
@@ -337,12 +345,14 @@ export function JobOrderDetailPage() {
       )}
       {tab === 'labor' && (
         <Stack>
-          <DataTable data={jo.labor} searchable={false} emptyTitle="No labor logged" columns={[{ accessorKey: 'date', header: 'Date', cell: (c) => formatDate(c.getValue<string>()) }, { accessorKey: 'worker', header: 'Laborer' }, { accessorKey: 'shift', header: 'Shift' },
+          <DataTable data={jo.labor} searchable={false} emptyTitle="No labor logged" columns={[{ accessorKey: 'date', header: 'Date', cell: (c) => formatDate(c.getValue<string>()) }, { accessorKey: 'worker', header: 'Laborer' }, { accessorKey: 'system', header: 'Repair system', cell: (c) => c.getValue<string>() ?? <span className="text-muted">—</span> }, { accessorKey: 'shift', header: 'Shift' },
             { accessorKey: 'hours', header: 'Hours', meta: { align: 'right' } }, { accessorKey: 'rate', header: 'Rate / hour', meta: { align: 'right' }, cell: (c) => formatPhp(c.getValue<number>()) },
             { id: 'amount', header: 'Amount (hours × rate)', meta: { align: 'right' }, cell: (c) => formatPhp(c.row.original.hours * c.row.original.rate) }]}
             footer={jo.labor.length ? <span className="flex gap-5"><span>Total {jo.labor.reduce((a, l) => a + l.hours, 0)} h</span><span>Labor {formatPhp(laborCost)}</span></span> : undefined} />
-          {canBom && <FormSection title="Log labor"><FormGrid cols={4}>
-            <Input label="Laborer" placeholder="e.g. Juan Dela Cruz" value={labor.worker} onChange={(e) => setLabor({ ...labor, worker: e.target.value })} /><Input label="Hours" type="number" step="0.5" placeholder="e.g. 8" value={labor.hours} onChange={(e) => setLabor({ ...labor, hours: Number(e.target.value) })} />
+          {canBom && <FormSection title="Log labor" description="Work date defaults to today and can be set to an earlier day. Pick the laborer from the crew list (or type a new name). Repair system is optional until Delbros confirms whether labor is split by system (Q13)."><FormGrid cols={4}>
+            <Input label="Work date" type="date" required max={todayManila()} value={labor.date} onChange={(e) => setLabor({ ...labor, date: e.target.value })} error={fieldError(addLabor.error, 'date')} />
+            <Input label="Laborer" required placeholder="Pick from the crew list or type" suggestions={crewList.map((w) => ({ value: w }))} value={labor.worker} onChange={(e) => setLabor({ ...labor, worker: e.target.value })} error={fieldError(addLabor.error, 'worker')} />
+            <Select label="Repair system" value={labor.system} onChange={(e) => setLabor({ ...labor, system: e.target.value })} placeholder="Not split (optional)" options={jo.categories.map((x) => ({ value: x, label: x }))} /><Input label="Hours" type="number" step="0.5" placeholder="e.g. 8" value={labor.hours} onChange={(e) => setLabor({ ...labor, hours: Number(e.target.value) })} />
             <Input label="Rate / hour" type="number" placeholder="e.g. 85" value={labor.rate} onChange={(e) => setLabor({ ...labor, rate: Number(e.target.value) })} /><Select label="Shift" value={labor.shift} onChange={(e) => setLabor({ ...labor, shift: e.target.value as LaborShift })} options={SHIFTS.map((s) => ({ value: s, label: s }))} />
           </FormGrid><Button className="mt-3" size="sm" disabled={!labor.worker} loading={addLabor.isPending} onClick={() => addLabor.mutate(undefined)}>Add labor</Button></FormSection>}
         </Stack>

@@ -55,8 +55,10 @@ export function isContractExpired(c: { status: ContractStatus; expiryDate?: stri
   return new Date(c.expiryDate + 'T23:59:59') < today;
 }
 
-/** Days until expiry (negative when past). Undefined for open-ended contracts. */
+/** Days until expiry (negative when past) = Manila calendar days from today to the expiry date (0 on the expiry day).
+ *  Design review 25-Nov (D30b): was a ceil to 23:59:59 browser time, one day more than the calendar count shown elsewhere. */
 export function daysToExpiry(expiryDate?: string, today = new Date()): number | undefined {
   if (!expiryDate) return undefined;
-  return Math.ceil((new Date(expiryDate + 'T23:59:59').getTime() - today.getTime()) / 86_400_000);
+  const manilaToday = new Date(today.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+  return Math.round((Date.parse(expiryDate.slice(0, 10)) - Date.parse(manilaToday)) / 86_400_000);
 }

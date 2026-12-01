@@ -28,12 +28,22 @@ function signatures(step: ApprovalStep) {
 }
 
 /** Vertical stepper: approver role, decision, timestamp, comment (docs/03 §6). */
-export function ApprovalTimeline({ workflow, userName }: { workflow: WorkflowInstance; userName?: (id: string) => string }) {
+/** Design review 25-Nov (D02): when a step started = the previous step's decision (or the request, for step 1). */
+export function stepStartedAt(workflow: WorkflowInstance, i: number): string | undefined {
+  if (i === 0) return workflow.requestedAt;
+  return workflow.steps[i - 1]?.decision === 'Approved' ? workflow.steps[i - 1].decidedAt : undefined;
+}
+const hoursText = (ms: number) => { const h = ms / 3_600_000; return h < 48 ? `${Math.round(h * 10) / 10} h` : `${Math.round((h / 24) * 10) / 10} days`; };
+
+export function ApprovalTimeline({ workflow, userName, timerHours }: { workflow: WorkflowInstance; userName?: (id: string) => string; timerHours?: number }) {
   return (
     <ol className="relative space-y-4">
       {workflow.steps.map((s, i) => {
         const current = workflow.status === 'Pending' && i === workflow.currentStep;
         const overdue = current && s.dueAt && new Date(s.dueAt) < new Date();
+        const started = stepStartedAt(workflow, i);
+        const took = started && s.decidedAt ? new Date(s.decidedAt).getTime() - new Date(started).getTime() : undefined;
+        const late = took != null && timerHours ? took > timerHours * 3_600_000 : undefined;
         // Steps not reached yet read as neutral 'Not started' so amber stays reserved for the current / escalated step.
         const decision = overdue ? 'Escalated' : current ? 'Pending' : s.decision === 'Pending' ? (workflow.status !== 'Pending' ? 'Skipped' : 'Not started') : s.decision;
         const sigs = signatures(s);
@@ -55,7 +65,8 @@ export function ApprovalTimeline({ workflow, userName }: { workflow: WorkflowIns
               {sigs.map((g, k) => (
                 <p key={k} className="mt-1 text-[13px] text-ink-2"><span className="font-medium">{userName?.(g.user) ?? g.user}</span>{g.text && <> — “{g.text}”</>}</p>
               ))}
-              {s.decidedAt && <p className="text-xs text-muted">{formatDateTime(s.decidedAt)}</p>}
+              {started && (s.decidedAt || current) && <p className="text-xs text-muted">Started {formatDateTime(started)}</p>}
+              {s.decidedAt && <p className="text-xs text-muted">Decided {formatDateTime(s.decidedAt)}{took != null ? ` · took ${hoursText(took)}` : ''}{late != null && <span className={late ? 'text-danger' : 'text-success'}>{late ? ' · late' : ' · on time'}</span>}</p>}
             </div>
           </li>
         );

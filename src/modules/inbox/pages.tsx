@@ -2,30 +2,33 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Archive, ArchiveRestore, BellRing, Check, CheckCheck, Mail, MailOpen, Plus, Send, X } from 'lucide-react';
 import { api } from '../../lib/api-client';
-import { formatDateTime, formatPhp, manilaDay, ROLE_TEMPLATES, RESOURCES, type AppNotification, type NotificationRule, type RoleCode, type WorkflowInstance } from '../../lib/shared';
+import { APPROVAL_TYPES, approvalTypeName, formatDateTime, formatPhp, manilaDay, ROLE_TEMPLATES, RESOURCES, type AppNotification, type NotificationRule, type RoleCode, type WorkflowInstance } from '../../lib/shared';
 import {
-  ApprovalTimeline, Badge, Banner, Button, Card, DataTable, DateRangeFilter, Drawer, EmptyState, Input, PageHeader, Select, Stack, StatusBadge, Switch, Tabs, Textarea, cn, type ColumnDef,
+  ApprovalTimeline, Badge, Banner, Button, Card, DataTable, DateRangeFilter, Drawer, EmptyState, Input, PageHeader, Select, Stack, StatusBadge, Switch, Tabs, Textarea, cn, stepStartedAt, type ColumnDef,
 } from '../../lib/ui';
 import { useAction, useData, useRefLookups } from '../../shared/hooks';
 import { useAuth } from '../../app/auth';
 
-/** Staff review 1.2: every approval type the engine can raise, with a plain name (the type filter lists them all, not only those present). */
-export const APPROVAL_TYPES: Record<string, string> = {
-  ACCOUNT_UNLOCK: 'Account unlock', ACCREDITATION: 'Accreditation', ASSET_DISPOSAL: 'Asset disposal', CASH_BOND_WITHDRAWAL: 'Cash bond withdrawal', CHASSIS_TRANSFER: 'Chassis transfer',
-  CONTRACT_APPROVAL: 'Contract approval', CONTRACT_TERMINATION: 'Contract termination', CROSS_BRANCH_RETURN: 'Cross-branch return code (BR-16)', DEMAND_LETTER: 'Demand letter',
-  EWA_EXTENSION: 'EWA extension (BR-06)', EWALLET_SPECIAL: 'E-wallet special transaction', FORCE_INBOUND: 'Force inbound (BR-17)', GATE_OVERRIDE: 'Credit gate override',
-  HOLD_LIFT: 'Hold lift (BR-03)', JOB_ORDER: 'Job order confirmation', LATE_ENCODING_CM: 'Late encoding Credit Memo (BR-05)', MEMO: 'Credit / debit memo',
-  PAYMENT_REQUEST: 'RFP / petty cash (BR-10)', PR_PO: 'Purchase request / PO (BR-09)', SETTING_CHANGE: 'Setting change (BR-18)', STOCK_ADJUSTMENT: 'Stock adjustment',
-  STOCK_COUNT: 'Stock count', STOCK_TRANSFER: 'Stock transfer', USER_ACCESS: 'User access',
-};
-const typeName = (c: string) => APPROVAL_TYPES[c] ?? c.replaceAll('_', ' ').toLowerCase().replace(/^./, (x) => x.toUpperCase());
+// Design review 25-Nov (D05): one shared list of approval-type names (also used by Admin → Settings → Workflow).
+const typeName = approvalTypeName;
 const dueOf = (w: WorkflowInstance) => w.steps[w.currentStep]?.dueAt;
 const isEscalated = (w: WorkflowInstance) => w.status === 'Pending' && !!dueOf(w) && new Date(dueOf(w)!) < new Date();
-/** Priority shown on the list (proposed rule, pending confirmation): High when escalated, due within 2 h, or ₱250,000 and over. */
-const priorityOf = (w: WorkflowInstance): 'High' | 'Normal' => {
-  if (w.status !== 'Pending') return 'Normal';
+/** Priority shown on the list (proposed rule, pending confirmation): High when escalated, due within 2 h, or ₱250,000 and over.
+ *  Design review 25-Nov (D06): a decided request keeps the priority it had at the decision — High for ₱250,000 and over, or
+ *  when its last step was decided after the step timer ran out (it was escalated at the time). */
+const priorityOf = (w: WorkflowInstance, timerH = 48): 'High' | 'Normal' => {
+  if (w.status !== 'Pending') return (w.amount ?? 0) >= 250000 || slaOf(w, timerH)?.late ? 'High' : 'Normal';
   const d = dueOf(w);
   return isEscalated(w) || (d && new Date(d).getTime() - Date.now() < 2 * 3_600_000) || (w.amount ?? 0) >= 250000 ? 'High' : 'Normal';
+};
+/** D06: on time / late for the last decided step = decided within the step timer counted from when the step started. */
+const slaOf = (w: WorkflowInstance, timerH: number) => {
+  const i = [...w.steps].map((s, k) => (s.decision !== 'Pending' && s.decidedAt ? k : -1)).filter((k) => k >= 0).pop();
+  if (i == null) return undefined;
+  const start = stepStartedAt(w, i), at = w.steps[i].decidedAt!;
+  if (!start) return undefined;
+  const over = new Date(at).getTime() - new Date(start).getTime() - timerH * 3_600_000;
+  return { late: over > 0, hours: Math.round(Math.abs(over) / 360_000) / 10 };
 };
 /** The last decided step — outcome, decided by and decided on for the History and Submitted tabs. */
 const lastDecision = (w: WorkflowInstance) => [...w.steps].reverse().find((s) => s.decision !== 'Pending' && s.decidedAt);
@@ -65,6 +68,7 @@ export function ApprovalsPage() {
   const types = Object.keys(APPROVAL_TYPES).map((v) => ({ value: v, label: APPROVAL_TYPES[v] })).sort((a, b) => a.label.localeCompare(b.label));
   const n = (k: 'pending' | 'escalated' | 'submitted' | 'history') => data.data?.[k].length || undefined; // zero counts are hidden
   const decidedTab = tab === 'history' || tab === 'submitted';
+  const timerOf = (w: WorkflowInstance) => Number(setting(`wf.escalation_hours.${w.matrixCode}`) ?? setting('wf.escalation_hours') ?? 48);
   const subjectCell = (w: WorkflowInstance) => SUBJECT_LINK[w.subjectType]
     ? <Link to={SUBJECT_LINK[w.subjectType](w.subjectId)} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap font-mono text-xs text-brand-700 hover:underline">{w.subjectId}</Link>
     : <span className="font-mono text-xs">{w.subjectId || '—'}</span>;
@@ -73,14 +77,17 @@ export function ApprovalsPage() {
     { accessorKey: 'title', header: 'Request', cell: (c) => <span className="font-medium">{c.getValue<string>()}</span> },
     { accessorKey: 'matrixCode', header: 'Type', cell: (c) => <Badge tone="brand" dot={false}>{typeName(c.getValue<string>())}</Badge> },
     { id: 'subject', header: 'Client / unit / record', cell: (c) => subjectCell(c.row.original) },
-    { id: 'priority', header: 'Priority', cell: (c) => (priorityOf(c.row.original) === 'High' ? <Badge tone="danger">High</Badge> : <span className="text-xs text-muted">Normal</span>) },
+    { id: 'priority', header: 'Priority', cell: (c) => (priorityOf(c.row.original, timerOf(c.row.original)) === 'High' ? <Badge tone="danger">High</Badge> : <span className="text-xs text-muted">Normal</span>) },
     { accessorKey: 'amount', header: 'Amount', meta: { align: 'right' }, cell: (c) => (c.getValue() != null ? formatPhp(c.getValue<number>()) : '—') },
     // Review 1.1: "Step n of m" with the next step, so the approver sees where the request is in the chain.
-    { id: 'step', header: 'Current step', cell: (c) => { const w = c.row.original, s = w.steps[w.currentStep], next = w.steps[w.currentStep + 1]; return s ? <span><span className="block">{s.label}</span><span className="block text-xs text-muted">Step {w.currentStep + 1} of {w.steps.length}{w.status === 'Pending' && next ? ` · next: ${next.label}` : ''}</span></span> : '—'; } },
+    // D06: History / Submitted show the LAST step reached (the decided one) for finished requests.
+    { id: 'step', header: decidedTab ? 'Last step' : 'Current step', cell: (c) => { const w = c.row.original; const done = w.status !== 'Pending';
+      const k = done ? w.steps.findIndex((x) => x === lastDecision(w)) : w.currentStep; const s = w.steps[k], next = w.steps[k + 1];
+      return s ? <span><span className="block">{s.label}</span><span className="block text-xs text-muted">Step {k + 1} of {w.steps.length}{!done && next ? ` · next: ${next.label}` : ''}</span></span> : '—'; } },
     { accessorKey: 'branchCode', header: 'Branch', cell: (c) => c.getValue<string>() ?? <span className="text-muted">HO</span> },
     { accessorKey: 'requestedBy', header: 'Requested by', cell: (c) => userName(c.getValue<string>()) },
     { accessorKey: 'requestedAt', header: 'Submitted', cell: (c) => <span className="whitespace-nowrap">{formatDateTime(c.getValue<string>())}</span> },
-    { id: 'sla', header: decidedTab ? 'Outcome / SLA' : 'SLA', cell: (c) => { const d = c.row.original.steps[c.row.original.currentStep]?.dueAt; return c.row.original.status !== 'Pending' ? <StatusBadge domain="approval" value={c.row.original.status} /> : d && new Date(d) < new Date() ? <span className="whitespace-nowrap"><Badge tone="purple">Escalated</Badge><span className="block text-xs text-danger">was due {formatDateTime(d)}</span></span> : d ? <Badge tone="warning">Due {formatDateTime(d)}</Badge> : <span className="text-muted">—</span>; } },
+    { id: 'sla', header: decidedTab ? 'Outcome / SLA' : 'SLA', cell: (c) => { const d = c.row.original.steps[c.row.original.currentStep]?.dueAt; const sl = slaOf(c.row.original, timerOf(c.row.original)); return c.row.original.status !== 'Pending' ? <span className="whitespace-nowrap"><StatusBadge domain="approval" value={c.row.original.status} />{sl && <span className={cn('block text-xs', sl.late ? 'text-danger' : 'text-success')}>{sl.late ? `Late by ${sl.hours} h` : 'On time'}</span>}</span> : d && new Date(d) < new Date() ? <span className="whitespace-nowrap"><Badge tone="purple">Escalated</Badge><span className="block text-xs text-danger">was due {formatDateTime(d)}</span></span> : d ? <Badge tone="warning">Due {formatDateTime(d)}</Badge> : <span className="text-muted">—</span>; } },
     // History / Submitted by me: outcome, decided by and decided on (last decided step).
     ...(decidedTab ? [
       { id: 'decidedBy', header: 'Decided by', cell: (c) => { const s = lastDecision(c.row.original); return s?.decidedBy ? <span><span className="block">{userName(s.decidedBy)}</span><span className="block text-xs text-muted">{s.label}</span></span> : '—'; } },
@@ -97,7 +104,7 @@ export function ApprovalsPage() {
         { id: 'submitted', label: 'Submitted by me', count: n('submitted') }, { id: 'history', label: 'History', count: n('history') }]} />
       <DataTable data={rows} loading={data.isLoading} columns={cols} onRowClick={(r) => { setSel(r); setComment(''); }} emptyTitle="Nothing waiting for you" emptyHint="New approval tasks for your roles appear here and in the bell." pageSize={20} exportName={`approvals-${tab}`}
         toolbar={<div className="flex flex-wrap items-center gap-2"><Select aria-label="Type" value={type} onChange={(e) => setType(e.target.value)} placeholder="All types" options={types} wrapperClassName="w-60" /><DateRangeFilter label="Submitted" from={range.from} to={range.to} onChange={setRange} /></div>} />
-      <p className="mt-2 text-xs text-muted">Each step has its own timer (Admin → Settings → Workflow, per approval type; counted from when the step starts). When it lapses the step shows Escalated. Priority is High when escalated, due within 2 hours, or ₱250,000 and over (proposed rule).</p>
+      <p className="mt-2 text-xs text-muted">The timer length is set per approval type (Admin → Settings → Workflow) and restarts at each step, counted from when that step starts. When it lapses the step shows Escalated. Priority is High when escalated, due within 2 hours, or ₱250,000 and over (proposed rule); a decided request keeps the priority it had at the decision. History shows the last step reached and whether it was decided on time.</p>
       <Drawer open={!!sel} onClose={close} title={sel?.title ?? ''}
         footer={canDecide ? <>
           <Button variant="danger" loading={decide.isPending} disabled={!comment.trim()} onClick={() => decide.mutate('Rejected')}>Reject</Button>
@@ -107,7 +114,7 @@ export function ApprovalsPage() {
           <Stack>
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div><p className="text-xs text-muted">Reference</p><span className="font-mono">{sel.id}</span></div>
-              <div><p className="text-xs text-muted">Priority</p>{priorityOf(sel)}</div>
+              <div><p className="text-xs text-muted">Priority</p>{priorityOf(sel, sla)}</div>
               <div><p className="text-xs text-muted">Client / unit / record</p>{subjectCell(sel)}</div>
               <div><p className="text-xs text-muted">Status</p><StatusBadge domain="approval" value={sel.status} /></div>
               <div><p className="text-xs text-muted">Type</p>{typeName(sel.matrixCode)}</div>
@@ -117,10 +124,10 @@ export function ApprovalsPage() {
               <div><p className="text-xs text-muted">Branch</p>{sel.branchCode ?? 'HO'}</div>
               <div><p className="text-xs text-muted">Step</p>{sel.steps[sel.currentStep] ? `${sel.currentStep + 1} of ${sel.steps.length} — ${sel.steps[sel.currentStep].label}` : '—'}{sel.status === 'Pending' && sel.steps[sel.currentStep]?.dueAt && <span className={cn('block text-xs', new Date(sel.steps[sel.currentStep].dueAt!) < new Date() ? 'text-danger' : 'text-muted')}>{new Date(sel.steps[sel.currentStep].dueAt!) < new Date() ? 'Escalated — was due' : 'Due'} {formatDateTime(sel.steps[sel.currentStep].dueAt)}</span>}</div>
             </div>
-            {sel.status === 'Pending' && <p className="text-xs text-muted">Step timer for {typeName(sel.matrixCode)}: {sla} h from when the step starts (Admin → Settings → Workflow).</p>}
+            {sel.status === 'Pending' && <p className="text-xs text-muted">Timer for {typeName(sel.matrixCode)}: {sla} h per step, restarting at each step (set per approval type in Admin → Settings → Workflow).</p>}
             {SUBJECT_LINK[sel.subjectType] && <Link to={SUBJECT_LINK[sel.subjectType](sel.subjectId)} className="text-sm font-medium text-brand-600 hover:underline">Open {sel.subjectType} {sel.subjectId} →</Link>}
             <div><p className="mb-1 text-[13px] font-medium text-ink-2">Approver chain and comments</p>
-              <Card className="bg-surface-alt/40"><ApprovalTimeline workflow={sel} userName={userName} /></Card></div>
+              <Card className="bg-surface-alt/40"><ApprovalTimeline workflow={sel} userName={userName} timerHours={sla} /></Card></div>
             {canDecide ? <Textarea label="Comment" hint="Required when rejecting. Recorded in the audit trail." value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment — e.g. reason for rejecting" />
               : sel.status === 'Pending' && <Banner tone="info">This step is not assigned to you, you already signed it, or you submitted the request (segregation of duties).</Banner>}
           </Stack>

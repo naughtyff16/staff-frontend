@@ -21,7 +21,8 @@ const joinDot = (...xs: (string | number | undefined | null)[]) => xs.filter((x)
 const STD_TAGS = ['Dual Axle', 'Triaxle', 'Spoke Type', '8/10-Hole', 'Flashback', 'East Coast'];
 const AXLES = [{ value: '2-axle', label: '2 axle' }, { value: '3-axle', label: '3 axle' }];
 const HUBS = [{ value: 'Spoke', label: 'Spoke' }, { value: '8-hole', label: '8-hole' }, { value: '10-hole', label: '10-hole' }];
-const STANDARDS = [{ value: 'DW', label: 'DelWater' }, { value: 'Nakamura', label: 'Nakamura' }];
+// Design review 25-Nov (D32): say what the standard means — Nakamura units are Type B (CHS-009).
+const STANDARDS = [{ value: 'DW', label: 'DelWater' }, { value: 'Nakamura', label: 'Nakamura (Type B)' }];
 /** Statuses always shown as chips (DCIR order); terminal statuses appear only when units hold them. */
 const CORE_STATUSES: ChassisStatus[] = ['New', 'Available', 'Allocated', 'On Hire', 'Breakdown', 'In Repair', 'Rescue', 'Parked'];
 const digitCount = (s: string) => (s.match(/\d/g) ?? []).length;
@@ -146,7 +147,7 @@ function ChassisEditor({ chassis, existing = [], partnerCodes = [], knownTags = 
             ? <Input label="Partner code" required error={show('owner')} hint="Pick a known partner or type a new code" className="uppercase" suggestions={partnerCodes.map((p) => ({ value: p }))} value={v.owner === 'DELWATER' ? '' : v.owner ?? ''} placeholder="e.g. PARTNER-01" onChange={(e) => setV({ ...v, owner: e.target.value.toUpperCase() })} />
             : <Input label="Owner" readOnly tabIndex={-1} className="bg-surface-alt text-ink-2" value="Delbros (DELWATER)" />}
           <Input label="Owner's equipment #" value={v.ownerEquipmentNo ?? ''} placeholder="e.g. PTN-EQ-4101" onChange={(e) => setV({ ...v, ownerEquipmentNo: e.target.value.toUpperCase() })} hint="Partner's own unit number" />
-          <Select label="Standard" value={v.standard} onChange={(e) => setV({ ...v, standard: e.target.value as Chassis['standard'] })} options={STANDARDS} />
+          <Select label="Standard (DelWater / Nakamura Type B)" value={v.standard} onChange={(e) => setV({ ...v, standard: e.target.value as Chassis['standard'] })} options={STANDARDS} hint="Nakamura units are Type B (CHS-009); filter by it on the Chassis master, DCIR and chassis reports." />
           <Select label="Axle configuration" required placeholder="Select…" options={AXLES} value={v.axleConfig ?? ''} onChange={(e) => setV({ ...v, axleConfig: e.target.value as Chassis['axleConfig'] })} error={show('axleConfig')} />
           <Select label="Hub type" required placeholder="Select…" options={HUBS} value={v.hubType ?? ''} onChange={(e) => setV({ ...v, hubType: e.target.value as Chassis['hubType'] })} error={show('hubType')} />
           <Select label="General assessment" value={v.generalAssessment} onChange={(e) => setV({ ...v, generalAssessment: e.target.value as Chassis['generalAssessment'] })} options={[{ value: 'Roadworthy', label: 'Roadworthy' }, { value: 'Unroadworthy', label: 'Unroadworthy' }]} />

@@ -183,13 +183,16 @@ export function applyAdminSeed(db: Db) {
   for (const r of db.registrations.filter((x) => !x.pending && x.renewalInProgress)) sample.push(rec(`-reg-${r.id}`, r.renewal?.startedAt ?? addHours(ago(1), -2.4), r.renewal?.startedBy ?? 'REG', 'registration.renewal_started', 'registration', r.subjectId, { before: { renewalInProgress: false }, after: { renewalInProgress: true, processedBy: r.renewal?.processedBy, reference: r.renewal?.reference, expectedDate: r.renewal?.expectedDate } }));
   for (const r of db.registrations.filter((x) => x.escalatedAt)) sample.push(rec(`-esc-${r.id}`, r.escalatedAt!, 'system', 'registration.escalated', 'registration', r.subjectId, { after: { to: r.escalatedTo, expiryDate: r.expiryDate }, reason: 'Registration expired — notice job escalated (Gate Out blocked)' }));
   for (const ct of db.contracts.filter((c) => c.status === 'Expired')) { const h = ct.history?.find((x) => x.status === 'Expired' && x.by === 'system'); if (h) sample.push(rec(`-ctx-${ct.contractNo}`, h.at, 'system', 'contract.expired', 'contract', ct.contractNo, { before: { status: 'Active' }, after: { status: 'Expired' }, reason: `Expiry date ${ct.expiryDate} reached (nightly job)` })); }
-  // Staff review 1.2 (SCR-13): the asset audit trail records creation, assignment, maintenance logs and status changes — sample for AST-FL-001 from its own record.
-  const fl = db.assets.find((a) => a.assetId === 'AST-FL-001');
-  if (fl?.acquisitionDate) {
-    const at = (d: string, h: number) => addHours(`${d}T00:00:00+08:00`, h);
-    sample.push(rec('-ast-c', at(fl.acquisitionDate, 10), 'APS.OFF', 'asset.created', 'asset', fl.assetId, { after: { description: fl.description, branchCode: fl.branchCode, status: 'Available' } }));
-    sample.push(rec('-ast-a', at(fl.acquisitionDate, 15), 'APS.OFF', 'asset.status', 'asset', fl.assetId, { before: { status: 'Available' }, after: { status: 'In-Use', assignedTo: fl.assignedTo }, reason: 'Assigned to Yard Operations for container handling' }));
-    (fl.maintenanceLog ?? []).forEach((m, k) => sample.push(rec(`-ast-m${k}`, at(m.date, 14), m.by, 'asset.maintenance', 'asset', fl.assetId, { after: { type: m.type, notes: m.notes, cost: m.cost, meterHours: m.meterHours } })));
+  // Staff review 1.2 (SCR-13): the asset audit trail records creation, assignment, maintenance logs and status changes.
+  // Design review 25-Nov (D35): taken from EVERY asset's own record (not only AST-FL-001), so no asset shows an empty trail.
+  const at = (d: string, h: number) => addHours(`${d}T00:00:00+08:00`, h);
+  for (const a of db.assets.filter((x) => x.acquisitionDate)) {
+    const id = a.assetId.toLowerCase();
+    sample.push(rec(`-ast-c-${id}`, at(a.acquisitionDate!, 10), 'APS.OFF', 'asset.created', 'asset', a.assetId, { after: { description: a.description, branchCode: a.branchCode, status: 'Available', sourceRef: a.sourceRef } }));
+    if (a.assignedTo && a.status === 'In-Use') sample.push(rec(`-ast-a-${id}`, at(a.acquisitionDate!, 15), 'APS.OFF', 'asset.status', 'asset', a.assetId, { before: { status: 'Available' }, after: { status: 'In-Use', assignedTo: a.assignedTo }, reason: `Assigned to ${a.assignedTo.replace(/^Dept: /, '')}` }));
+    (a.maintenanceLog ?? []).forEach((m, k) => sample.push(rec(`-ast-m${k}-${id}`, at(m.date, 14), m.by, 'asset.maintenance', 'asset', a.assetId, { after: { type: m.type, notes: m.notes, cost: m.cost, meterHours: m.meterHours } })));
+    if (a.status === 'Under Repair' && a.statusSince) sample.push(rec(`-ast-s-${id}`, a.statusSince, a.maintenanceLog?.[0]?.by ?? 'APS.OFF', 'asset.status', 'asset', a.assetId, { before: { status: 'Available' }, after: { status: 'Under Repair' }, reason: a.maintenanceLog?.[0]?.notes ?? 'Sent for repair' }));
+    if ((a.status === 'Retired' || a.status === 'Disposed') && a.disposal) sample.push(rec(`-ast-d-${id}`, a.disposal.requestedAt, 'APS', `asset.${a.disposal.action.toLowerCase()}_requested`, 'asset', a.assetId, { after: { action: a.disposal.action, workflow: a.disposal.workflowId }, reason: a.disposal.reason }));
   }
   const all = [...db.audit.filter((a) => !a.id.startsWith('A-S')), ...sample].sort((a, b) => b.at.localeCompare(a.at));
   // One-time migration seal: chain every event oldest → newest (NFR-AUD-001). New events are sealed by core.audit().

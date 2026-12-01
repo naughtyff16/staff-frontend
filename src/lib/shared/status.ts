@@ -18,7 +18,7 @@ const MAP: Record<StatusDomain, Record<string, Tone>> = {
   },
   assessment: { Roadworthy: 'success', Unroadworthy: 'danger' },
   ewa: { Active: 'info', Used: 'neutral', 'Partially Used': 'info', Expired: 'neutral', 'Extension Pending': 'warning', Cancelled: 'neutral' },
-  jo: { Draft: 'neutral', Approved: 'info', Confirmed: 'info', Ongoing: 'warning', 'On Hold': 'danger', 'Closed by R&M': 'success', 'Closed by EIR Out': 'success' },
+  jo: { Draft: 'neutral', Approved: 'info', Confirmed: 'info', Ongoing: 'warning', 'On Hold': 'danger', 'Closed by R&M': 'success', 'Closed by EIR Out': 'success', 'Closed by Park-out': 'success' },
   rescue: { Requested: 'warning', Verified: 'info', Confirmed: 'info', Dispatched: 'info', 'In Progress': 'info', Completed: 'success', Cancelled: 'neutral', Blocked: 'danger' },
   invoice: { Draft: 'neutral', Finalized: 'info', Sent: 'info' },
   payment: { Unpaid: 'warning', 'Partially Paid': 'warning', Paid: 'success', Overdue: 'danger', Credited: 'info', Cancelled: 'neutral' },

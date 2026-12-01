@@ -53,7 +53,8 @@ function chargeCol(): ColumnDef<FlatRow> {
 /** Review 1.1: status with the reason (and who / when) for Blocked and Cancelled rescues. */
 const statusCol = (): ColumnDef<FlatRow> => ({ accessorKey: 'status', header: 'Status', cell: (c) => { const r = c.row.original;
   const reason = r.status === 'Blocked' ? r.blockedReason : r.status === 'Cancelled' ? r.cancelReason : undefined;
-  return <span className="flex max-w-60 flex-col items-start gap-0.5"><StatusBadge domain="rescue" value={r.status} />{reason && <span className="line-clamp-2 text-xs text-muted" title={reason}>{r.status === 'Blocked' ? 'Blocked: ' : 'Cancelled: '}{reason}</span>}</span>; } });
+  // Design review 25-Nov (D30d): the reason wraps inside its own column (fixed width, normal white-space) instead of running into Checks.
+  return <span className="flex w-56 flex-col items-start gap-0.5 overflow-hidden"><StatusBadge domain="rescue" value={r.status} />{reason && <span className="line-clamp-2 w-full whitespace-normal break-words text-xs text-muted" title={reason}>{r.status === 'Blocked' ? 'Blocked: ' : 'Cancelled: '}{reason}</span>}</span>; } });
 /** Review 1.2: problem type (same list as the portal), dispatching branch with the unit's home branch, and dispatch details. */
 const problemCol = (): ColumnDef<FlatRow> => ({ accessorKey: 'problemType', header: 'Problem type', cell: (c) => <span className="whitespace-nowrap">{c.getValue<string>() ?? '—'}</span> });
 const branchCol = (): ColumnDef<FlatRow> => ({ accessorKey: 'branchCode', header: 'Branch', cell: (c) => { const r = c.row.original; return <span className="flex flex-col whitespace-nowrap"><span>{r.branchCode}</span>{r.chassisBranch && r.chassisBranch !== r.branchCode && <span className="text-xs text-muted" title="Home branch of the unit">unit {r.chassisBranch}</span>}</span>; } });

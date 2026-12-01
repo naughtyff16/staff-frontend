@@ -536,13 +536,14 @@ export function CashBondPage() {
         { accessorKey: 'branchCode', header: 'Branch', meta: { nowrap: true }, cell: (c) => <span title={branchName(c.getValue<string>())}>{c.getValue<string>() ?? '—'}</span> },
         { accessorKey: 'contractNo', header: 'Contract', cell: (c) => (c.getValue() ? <div><Link to={`/contracts/${c.getValue()}`} onClick={(e) => e.stopPropagation()} className="font-mono text-brand-600 hover:underline">{c.getValue<string>()}</Link>{c.row.original.contractStatus && <div><StatusBadge domain="contract" value={c.row.original.contractStatus} /></div>}</div> : '—') },
         // Balance only; the original bond amount shows beneath it when the two differ.
-        { accessorKey: 'balance', header: 'Balance', meta: { align: 'right' }, cell: (c) => <div><MoneyText value={c.getValue<number>()} strong />{c.row.original.amount !== c.getValue<number>() && <p className="text-xs text-muted">of {formatPhp(c.row.original.amount)} bond</p>}</div> },
+        { accessorKey: 'balance', header: 'Balance', meta: { align: 'right' }, cell: (c) => <div><MoneyText value={c.getValue<number>()} strong />{c.row.original.amount !== c.getValue<number>() && <p className="text-xs text-muted">of {formatPhp(c.row.original.amount)} bond{c.row.original.status === 'Applied' ? ' · applied to the final bill' : ''}</p>}</div> }, // D09
         { accessorKey: 'dateReceived', header: 'Received', cell: (c) => formatDate(c.getValue<string>()) }, { accessorKey: 'receiptRef', header: 'Receipt' },
         // Review 1.2: method on every row, with the check / transfer reference beneath.
         { accessorKey: 'paymentMethod', header: 'Method', cell: (c) => { const b = c.row.original; return b.paymentMethod ? <div><p>{b.paymentMethod}</p>{(b.checkNo || b.bankRef) && <p className="whitespace-nowrap text-xs text-muted">{b.checkNo ? `${b.checkBank ?? ''} ${b.checkNo}` : b.bankRef}</p>}</div> : <span className="text-xs text-muted">Not recorded</span>; } },
         // Status with the open withdrawal beneath: requested amount = bond less unpaid balances (BR-14); "Refundable" once the contract has ended.
         { accessorKey: 'stage', header: 'Status', cell: (c) => { const b = c.row.original; const open = b.withdrawals.find((w) => !['Rejected', 'Refunded'].includes(w.status)); const ended = ['Expired', 'Terminated', 'Renewed'].includes(b.contractStatus ?? ''); return <div>
           <Badge tone={BOND_TONE(c.getValue<string>())}>{c.getValue<string>()}</Badge>
+          {b.refundDueAt && <p className={cn('mt-1 whitespace-nowrap text-xs font-medium', new Date(b.refundDueAt) < new Date() ? 'text-danger' : 'text-warning')}>{new Date(b.refundDueAt) < new Date() ? 'Refund overdue — was due' : 'Refund due by'} {formatDateTime(b.refundDueAt)}</p>}
           {open && <p className="mt-1 whitespace-normal text-xs text-ink-2">Requested {formatPhp(open.amount)}{b.balance - open.refundable > 0 ? ` = ${formatPhp(b.balance)} − ${formatPhp(round2(b.balance - open.refundable))} unpaid` : ''}{open.earlyException ? ' · early exception' : ''}</p>}
           {/* Review 1.2: who asked, when, steps already cleared and who holds it now. */}
           {open && b.openInfo && <p className="mt-0.5 max-w-[320px] whitespace-normal text-xs text-muted">
@@ -556,7 +557,7 @@ export function CashBondPage() {
           <Button size="sm" variant="secondary" onClick={() => setLedgerId(c.row.original.id)}>Ledger</Button></div>{why && <p className="mt-1 max-w-[180px] whitespace-normal text-[11px] leading-snug text-muted">Withdraw: {why.toLowerCase()}</p>}</div>; } },
       ] as ColumnDef<BondRow>[]} />
       {withdrawRow && <WithdrawModal bond={withdrawRow} onClose={() => setWId(null)} />}
-      <p className="mt-2 text-xs text-muted">Status runs Held → Pending Credit &amp; Collection → Pending Finance → Pending Accounting → Pending Admin → Approved — awaiting refund → Refunded (partly refunded bonds go back to Held with the lower balance). No bond in the sample has been refunded yet. The bond is per contract; per-client bonds are pending Delbros&apos; decision.</p>
+      <p className="mt-2 text-xs text-muted">Status runs Held → Pending Credit &amp; Collection → Pending Finance → Pending Accounting → Pending Admin → Approved — awaiting refund → Refunded (partly refunded bonds go back to Held with the lower balance). At contract end a bond can instead be Applied to the client’s final bill (balance ₱0, e.g. CB-7). Accounting records an approved refund within the time set in System settings (shown as “Refund due by”). The bond is per contract; per-client bonds are pending Delbros&apos; decision.</p>
       {ledgerRow && <BondLedger bond={ledgerRow} whyNoWithdraw={whyDisabled(ledgerRow)} onWithdraw={() => setWId(ledgerRow.id)} onClose={() => { setLedgerId(null); if (sp.get('bond')) setSp({}); }} />}
       {rec && <RecordBondModal initialClient={sp.get('record') ?? ''} initialContract={sp.get('contract') ?? ''} onClose={() => { setRec(false); if (sp.get('record')) setSp({}); }} />}
     </>
@@ -578,7 +579,9 @@ function WithdrawModal({ bond, onClose }: { bond: BondRow; onClose: () => void }
         {nothing && <Banner tone="danger" title={preview.shortfall > 0 ? `Nothing refundable — unpaid balances exceed the bond by ${formatPhp(preview.shortfall)}` : 'Nothing refundable'}>Settle the balances first; a withdrawal cannot be submitted.</Banner>}
         <div className="rounded-lg border border-line">
           {preview.contractNo && <div className="flex justify-between border-b border-line px-4 py-2 text-sm"><span className="text-ink-2">Contract</span><span>{preview.contractNo} · {preview.contractStatus}{preview.contractExpiry && !preview.contractEnded ? ` until ${formatDate(preview.contractExpiry)}` : ''}</span></div>}
-          {[['Cash bond balance', preview.bond], ['Less: unpaid invoices', -preview.unpaid || 0], ['Less: negative e-wallet', -preview.negativeWallet || 0], ['Less: open debit memos', -preview.openDm || 0]].map(([l, v]) => (
+          {[['Cash bond balance', preview.bond], ['Less: unpaid invoices', -preview.unpaid || 0], ['Less: negative e-wallet', -preview.negativeWallet || 0], ['Less: open debit memos', -preview.openDm || 0],
+            // Design review 25-Nov (D08): client balances are deducted once — what another open withdrawal of this client already holds back is added back here.
+            ...(preview.alreadyDeducted > 0 ? [['Add back: already deducted on the client’s other open withdrawal', preview.alreadyDeducted]] : [])].map(([l, v]) => (
             <div key={l as string} className="flex justify-between border-b border-line px-4 py-2 text-sm"><span className="text-ink-2">{l}</span><MoneyText value={v as number} /></div>
           ))}
           {preview.shortfall > 0 && <div className="flex justify-between border-b border-line px-4 py-2 text-sm"><span className="text-ink-2">Shortfall (stays as receivable)</span><span className="tabular">{formatPhp(preview.shortfall)}</span></div>}
@@ -641,7 +644,7 @@ function BondLedger({ bond, whyNoWithdraw, onWithdraw, onClose }: { bond: BondRo
             {/* V1.4 rows 44–46: the current stage by name (e.g. Pending Admin), the unpaid "approved — awaiting refund" state, and the refund with the balance left. */}
             <CardHeader title={`Withdrawal ${formatPhp(w.amount)} · ${w.status === 'Pending' && wf?.status === 'Pending' ? `Pending ${wf.steps[wf.currentStep]?.label ?? ''}` : w.status}`} description={`${formatDateTime(w.requestedAt)} · ${w.reason} · refundable at request ${formatPhp(w.refundable)}${w.earlyException ? ' · EARLY — exception' : ''}`} />
             {wf && <ApprovalTimeline workflow={wf} userName={userName} />}
-            {w.status === 'Approved — awaiting refund' && <Banner className="mt-3" tone="warning" title="Approved — awaiting refund (not paid yet)">All four approvals are complete. The bond stays on the books until Accounting records the refund method, date and reference below.</Banner>}
+            {w.status === 'Approved — awaiting refund' && <Banner className="mt-3" tone="warning" title="Approved — awaiting refund (not paid yet)">All four approvals are complete. The bond stays on the books until Accounting records the refund method, date and reference below.{bond.refundDueAt && <span className={cn('mt-1 block font-medium', new Date(bond.refundDueAt) < new Date() && 'text-danger')}>{new Date(bond.refundDueAt) < new Date() ? 'Overdue — was due' : 'Refund due by'} {formatDateTime(bond.refundDueAt)}</span>}</Banner>}
             {w.refund && <p className="mt-3 text-[13px]">Refund: {w.refund.method} on {formatDate(w.refund.date)} · Accounting ref {w.refund.reference} · {formatPhp(w.amount)} · {userName(w.refund.by)} · bond balance after refund {formatPhp(bond.balance)}</p>}
           </Card>
         ); })}

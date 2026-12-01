@@ -375,7 +375,8 @@ export function DcirPage() {
   const [region, setRegion] = useState('');
   const [date, setDate] = useState(today());
   const [grouped, setGrouped] = useState(false);
-  const data = useQuery({ queryKey: ['dcir', branch, region, date], queryFn: () => api.alloc.dcir({ branches: branch ? [branch] : undefined, region: region || undefined, date }), refetchInterval: date === today() ? 60_000 : false });
+  const [standard, setStandard] = useState(''); // Design review 25-Nov (D32): DelWater / Nakamura (Type B)
+  const data = useQuery({ queryKey: ['dcir', branch, region, date, standard], queryFn: () => api.alloc.dcir({ branches: branch ? [branch] : undefined, region: region || undefined, date, standard: standard || undefined }), refetchInterval: date === today() ? 60_000 : false });
   const { setting } = useRefLookups();
   const regionBranches = useRegionBranches(region);
   const { can, user } = useAuth();
@@ -435,6 +436,7 @@ export function DcirPage() {
         description="Per-branch and nationwide roll-up by status, repair category and registration. Today is live; earlier dates are read-only nightly snapshots."
         actions={<>
           <Select aria-label="Region" value={region} onChange={(e) => { setRegion(e.target.value); setBranch(''); }} placeholder="Nationwide (all regions)" options={REGIONS} />
+          <Select aria-label="Standard" value={standard} onChange={(e) => setStandard(e.target.value)} placeholder="All standards" options={[{ value: 'DW', label: 'DelWater' }, { value: 'Nakamura', label: 'Nakamura (Type B)' }]} />
           <Select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="All branches" options={regionBranches} />
           <Input aria-label="Report date" title={`Today is live; earlier dates are nightly snapshots kept for ${retention} days`} type="date" value={date} min={minDate} max={today()} onChange={(e) => setDate(e.target.value || today())} />
           <Button variant="secondary" icon={<RefreshCw className="size-4" />} onClick={() => data.refetch()}>Refresh</Button>
@@ -534,7 +536,8 @@ function GateFields({ g, setG, error }: { g: GateForm; setG: (g: GateForm) => vo
 function ParkCharges({ r, print }: { r: PfRow; print?: boolean }) {
   const c = r.charges;
   const rows: [string, string, number][] = [
-    ['Handling-in', r.handlingTiming === 'park_in' ? `Billed at park-in${r.handlingDmNo ? ` on ${r.handlingDmNo}` : ''} (${formatPhp(r.handlingIn ?? 0)})` : r.handlingIn ? 'Per trailer (configured, proposed amount)' : 'Not charged on this record', c.handling],
+    // Design review 25-Nov: D24 no internal "proposed / pending" notes on the printed client copy; D26 the reason when no handling-in was charged.
+    ['Handling-in', r.handlingTiming === 'park_in' ? `Billed at park-in${r.handlingDmNo ? ` on ${r.handlingDmNo}` : ''} (${formatPhp(r.handlingIn ?? 0)})` : r.handlingIn ? (print ? 'Per trailer' : 'Per trailer (configured, proposed amount)') : r.handlingNote ?? 'Not charged on this record', c.handling],
     ['Repair', r.service === 'Park only' || !r.service ? 'Park only — no repair' : c.repairSource ?? '—', c.repair],
     ['Park charge', r.service === 'Fix only' ? 'Fix only — no parking fee' : `${r.days} day(s) × ${formatPhp(r.dailyRate)} (per started day)`, c.park],
   ];
@@ -543,7 +546,7 @@ function ParkCharges({ r, print }: { r: PfRow; print?: boolean }) {
     <table className={cn('w-full', print ? 'border border-black/50' : 'overflow-hidden rounded-lg border border-line text-sm')}>
       <tbody>
         {rows.map(([k, note, v]) => <tr key={k} className={print ? '' : 'border-b border-line'}><td className={cn(cell, 'font-medium')}>{k}</td><td className={cn(cell, print ? '' : 'text-xs text-muted')}>{note}</td><td className={cn(cell, 'text-right tabular')}>{formatPhp(v)}</td></tr>)}
-        <tr className={print ? '' : 'border-b border-line'}><td className={cn(cell, 'font-medium')}>VAT (12%)</td><td className={cn(cell, print ? '' : 'text-xs text-muted')}>{c.vatBasis === 'inclusive' ? `Included in the amounts above (net ${formatPhp(c.net)})` : 'Added on top of the amounts above'} · VAT basis pending Finance approval</td><td className={cn(cell, 'text-right tabular')}>{formatPhp(c.vat)}</td></tr>
+        <tr className={print ? '' : 'border-b border-line'}><td className={cn(cell, 'font-medium')}>VAT (12%)</td><td className={cn(cell, print ? '' : 'text-xs text-muted')}>{c.vatBasis === 'inclusive' ? `Included in the amounts above (net ${formatPhp(c.net)})` : 'Added on top of the amounts above'}{print ? '' : ' · VAT basis pending Finance approval'}</td><td className={cn(cell, 'text-right tabular')}>{formatPhp(c.vat)}</td></tr>
         {c.interimBilled > 0 && <tr className={print ? '' : 'border-b border-line'}><td className={cn(cell, 'font-medium')}>Less interim bills</td><td className={cell}>Long-stay interim Debit Memos already billed</td><td className={cn(cell, 'text-right tabular')}>−{formatPhp(c.interimBilled)}</td></tr>}
         <tr className={print ? 'bg-black/5' : 'bg-surface-alt'}><td className={cn(cell, 'font-semibold')}>Total</td><td className={cn(cell, print ? '' : 'text-xs text-muted')}>{r.status === 'Released' ? `Billed on ${r.debitMemoNo ?? '—'}` : 'Estimate to date — final on park-out'}</td><td className={cn(cell, 'text-right font-semibold tabular')}>{formatPhp(c.due)}</td></tr>
       </tbody>
@@ -551,9 +554,11 @@ function ParkCharges({ r, print }: { r: PfRow; print?: boolean }) {
   );
 }
 
-function ParkReceipt({ r, which, eqName, userName }: { r: PfRow; which: 'in' | 'out'; eqName: (c?: string) => string; userName: (id?: string) => string }) {
+function ParkReceipt({ r, which, eqName, userName, printNo }: { r: PfRow; which: 'in' | 'out'; eqName: (c?: string) => string; userName: (id?: string) => string; printNo?: number }) {
   const g = which === 'in' ? r.parkIn : r.parkOut;
-  const reprint = r.reprintCount ?? 0;
+  // Design review 25-Nov (D25): counted per receipt when Print is pressed — the first print is the original, later ones REPRINT #n.
+  const reprint = Math.max(0, (printNo ?? (which === 'in' ? r.printsIn : r.printsOut) ?? 0) - 1);
+  const signoff = which === 'in' ? r.dymSignoff : r.dymSignoffOut; // D23: each receipt prints the sign-off given at that stage
   return (
     <div className="relative">
       {reprint ? <div className="pointer-events-none absolute inset-0 flex items-center justify-center rotate-[-20deg] text-6xl font-bold text-black/5">REPRINT #{reprint}</div> : null}
@@ -561,13 +566,14 @@ function ParkReceipt({ r, which, eqName, userName }: { r: PfRow; which: 'in' | '
       <table className="mb-3 w-full"><tbody>
         {[
           ['CLIENT', `${r.clientCode} ${r.clientName}`, 'DEPOT', r.branchCode],
-          ['TRAILER', `${r.chassisNo} · ${eqName(r.chassisType)}${r.clientOwned ? ' (client-owned)' : ''}`, 'PLATE', r.plateNo ?? '—'],
+          ['TRAILER', `${r.chassisNo} · ${eqName(r.chassisType)}${r.clientOwned ? ' (client-owned)' : ''}`, 'TRAILER PLATE', r.plateNo ?? '—'],
           ['SERVICE', `${r.service ?? 'Park only'}${r.joNo ? ` · JO ${r.joNo}` : ''}${r.repairScope ? ` · ${r.repairScope}` : ''}`, 'REASON', r.reason],
-          ['TRUCKER', `${g?.trucker ?? ''} · Plate ${g?.truckPlateNo ?? ''}${g?.truckOrcr ? ` · OR/CR ${g.truckOrcr}` : ''}`, 'DRIVER / LICENCE', `${g?.driverName ?? ''} · ${g?.driverLicenseNo ?? ''}`],
-          ...(r.agreementRef ? [['AGREEMENT', r.agreementRef, 'RATE BASIS', 'Per started day · VAT basis pending confirmation']] : []),
+          ['TRUCKER', `${g?.trucker ?? ''}${g?.truckOrcr ? ` · OR/CR ${g.truckOrcr}` : ''}`, 'TRUCK PLATE', g?.truckPlateNo ?? '—'],
+          ['DRIVER', g?.driverName ?? '', 'DRIVER LICENCE', g?.driverLicenseNo ?? ''],
+          ...(r.agreementRef ? [['AGREEMENT', r.agreementRef, 'RATE BASIS', 'Per started day']] : []),
           ['PARK-IN', formatDateTime(r.parkInAt), which === 'out' ? 'PARK-OUT' : 'EXPECTED PARK-OUT', which === 'out' ? formatDateTime(r.parkOutAt) : formatDate(r.expectedParkOut)],
           ['DAILY RATE', `${formatPhp(r.dailyRate)}${r.rateOverrideReason ? ' (override)' : ''}${r.service === 'Fix only' ? ' · not charged (Fix only)' : ''}`, which === 'out' ? 'DAYS × RATE' : 'BILLING', which === 'out' ? `${r.days} × ${formatPhp(r.dailyRate)} = ${formatPhp(r.charges.park)}` : 'Charged on park-out (Debit Memo)'],
-          ['HANDLING-IN', `${formatPhp(r.handlingIn ?? 0)}${r.handlingTiming === 'park_in' ? ` · billed at park-in${r.handlingDmNo ? ` (${r.handlingDmNo})` : ''}` : ' · billed at park-out'}`, 'VAT BASIS', `${r.charges.vatBasis === 'inclusive' ? 'VAT-inclusive' : 'VAT-exclusive'} (pending Finance approval)`],
+          ['HANDLING-IN', `${formatPhp(r.handlingIn ?? 0)}${r.handlingTiming === 'park_in' ? ` · billed at park-in${r.handlingDmNo ? ` (${r.handlingDmNo})` : ''}` : ' · billed at park-out'}`, 'VAT BASIS', r.charges.vatBasis === 'inclusive' ? 'VAT-inclusive' : 'VAT-exclusive'],
           ...(which === 'out' ? [['DEBIT MEMO', r.debitMemoNo ?? '—', 'BILLING STATUS', r.billingStatus]] : []),
         ].map((x, i) => <tr key={i}><td className="w-28 py-0.5 font-semibold">{x[0]}</td><td className="py-0.5">{x[1]}</td><td className="w-36 py-0.5 font-semibold">{x[2]}</td><td className="py-0.5">{x[3]}</td></tr>)}
       </tbody></table>
@@ -576,13 +582,15 @@ function ParkReceipt({ r, which, eqName, userName }: { r: PfRow; which: 'in' | '
         <thead><tr className="bg-black/5">{['Part', 'Status', 'Qty'].map((h) => <th key={h} className="border border-black/40 px-1 py-0.5 text-left">{h}</th>)}</tr></thead>
         <tbody>{(g?.inspection ?? []).map((l) => <tr key={l.part}>{[l.part, l.statusCode, l.qty].map((v, i) => <td key={i} className="border border-black/30 px-1 py-0.5">{v}</td>)}</tr>)}</tbody>
       </table>
+      {/* D25: key for the condition codes */}
+      <p className="mt-1 text-[10px]">Key: OK = good condition · DMG = damaged · MSG = missing · WRN = worn · RPL = replaced</p>
       {g?.remarks && <p className="mt-1">Remarks: {g.remarks}</p>}
       {g?.photos?.length ? <p className="mt-1">Photos: {g.photos.join(', ')}</p> : null}
       {which === 'out' && <><p className="mb-1 mt-3 font-semibold">CHARGES</p><ParkCharges r={r} print /></>}
       <div className="mt-6 grid grid-cols-3 gap-8">
         <div><p className="font-semibold">Received / released by (depot)</p><p className="mt-8 border-t border-black/60">{userName(g?.by)}</p></div>
         {/* V1.4 row 21: Deputy Yard Manager sign-off, as on the legacy receipt. */}
-        <div><p className="font-semibold">Noted by (Deputy Yard Manager)</p><p className="mt-8 border-t border-black/60">{r.dymSignoff ? `${userName(r.dymSignoff.by)} · ${formatDateTime(r.dymSignoff.at)}` : ' '}</p></div>
+        <div><p className="font-semibold">Noted by (Deputy Yard Manager)</p><p className="mt-8 border-t border-black/60">{signoff ? `${userName(signoff.by)} · ${formatDateTime(signoff.at)}` : ' '}</p></div>
         <div><p className="font-semibold">Driver</p>{g?.signature ? <img src={g.signature} alt="Driver signature" className="h-12" /> : <div className="h-12" />}<p className="border-t border-black/60">{g?.driverName}</p></div>
       </div>
       <p className="mt-3 text-[10px]">The client's trailer is stored at the depot for a duration-based fee. It is not part of the Delbros fleet.</p>
@@ -602,7 +610,8 @@ export function ParkFixPage() {
   const handlingIn = Number(setting('alo.parkfix_handling_in') ?? 0), handlingAtIn = setting('alo.parkfix_handling_timing') === 'park_in'; // V1.4 row 22 (proposed)
   const vatBasis = String(setting('alo.parkfix_vat_basis') ?? 'inclusive'), longStay = String(setting('alo.parkfix_long_stay') ?? 'park_out_only'); // V1.4 rows 25–26 (proposed)
   const [dym, setDym] = useState<PfRow | null>(null);
-  const dymSign = useAction(() => api.alloc.parkFixDymSignoff(dym!.id), { success: 'Deputy Yard Manager sign-off recorded — printed on both receipts', onSuccess: () => setDym(null) });
+  const dymSign = useAction(() => api.alloc.parkFixDymSignoff(dym!.id), { success: (r) => `Deputy Yard Manager sign-off recorded — printed on the ${r.status === 'Released' ? 'park-out' : 'park-in'} receipt`, onSuccess: () => setDym(null) });
+  const needsDym = (r: PfRow) => (r.status === 'Released' ? !r.dymSignoffOut : !r.dymSignoff); // D23
   const blank = { chassisNo: '', plateNo: '', chassisType: '', clientCode: '', branchCode: 'MNL', reason: 'Idle' as 'Idle' | 'Awaiting Repair' | 'Client Request', service: 'Park only' as 'Park only' | 'Park & Repair' | 'Fix only', repairCategories: [] as RepairCategory[], expectedParkOut: '', dailyRate: rate, rateOverrideReason: '', repairScope: '', repairEstimate: 0, agreementRef: '' };
   const [view, setView] = useState<string | null>(null); // staff review 1.2: detail view
   const [v, setV] = useState(blank);
@@ -614,7 +623,9 @@ export function ParkFixPage() {
   const [og, setOg] = useState<GateForm>(blankGate());
   const parkIn = useAction(() => api.alloc.parkIn({ ...v, gate: g }), { success: (r) => `Parked — receipt ${r.inReceiptNo}${r.joNo ? ` · job order ${r.joNo}` : ''}`, onSuccess: (r) => { setOpen(false); setReceipt({ id: r.id, which: 'in' }); } });
   const parkOut = useAction(() => api.alloc.parkOut(out!.id, og), { success: (r) => `Parked out — ${r.days} day(s), ${formatPhp(r.amount)} billed on ${r.debitMemoNo}`, onSuccess: (r) => { setOut(null); setReceipt({ id: r.id, which: 'out' }); } });
-  const reprint = useAction((x: { id: string; which: 'in' | 'out' }) => api.alloc.reprintParkReceipt(x.id, x.which), { silent: true, onSuccess: () => undefined });
+  // D25: the print counter moves only when Print is pressed (PrintPreview onPrint), per receipt.
+  const [printNo, setPrintNo] = useState<number | undefined>(undefined);
+  const logPrint = async () => { if (receipt) setPrintNo(await api.alloc.reprintParkReceipt(receipt.id, receipt.which)); };
   const rows = data.data ?? [];
   const rec = receipt ? rows.find((r) => r.id === receipt.id) : undefined;
   const overdue = (r: PfRow) => r.status === 'Parked' && !!r.expectedParkOut && r.expectedParkOut < today();
@@ -654,8 +665,8 @@ export function ParkFixPage() {
         { accessorKey: 'displayStatus', header: 'Status / billing', meta: { nowrap: true }, cell: (c) => { const r = c.row.original; return <span className="flex flex-col items-start gap-1"><StatusBadge domain="generic" value={r.status === 'Released' ? 'Parked out' : 'Parked'} />
           {r.debitMemoNo ? <Link to={`/billing/memos?q=${r.debitMemoNo}`} className="text-xs text-brand-700 hover:underline">Billed {r.debitMemoNo} · {formatPhp(r.billedAmount)}</Link> : <span className="text-xs text-muted">{r.billingStatus}</span>}</span>; } },
         { id: 'a', header: () => <span className="sr-only">Actions</span>, cell: (c) => { const r = c.row.original; return <span className="flex justify-end gap-1">
-          <Button size="sm" variant="ghost" aria-label="Park-in receipt" title="Park-in receipt" icon={<Receipt className="size-4" />} onClick={() => { reprint.mutate({ id: r.id, which: 'in' }); setReceipt({ id: r.id, which: 'in' }); }}>In receipt</Button>
-          {r.status === 'Released' && <Button size="sm" variant="ghost" aria-label="Park-out receipt" title="Park-out receipt" icon={<Receipt className="size-4" />} onClick={() => { reprint.mutate({ id: r.id, which: 'out' }); setReceipt({ id: r.id, which: 'out' }); }}>Out receipt</Button>}
+          <Button size="sm" variant="ghost" aria-label="Park-in receipt" title="Park-in receipt" icon={<Receipt className="size-4" />} onClick={() => { setPrintNo(undefined); setReceipt({ id: r.id, which: 'in' }); }}>In receipt</Button>
+          {r.status === 'Released' && <Button size="sm" variant="ghost" aria-label="Park-out receipt" title="Park-out receipt" icon={<Receipt className="size-4" />} onClick={() => { setPrintNo(undefined); setReceipt({ id: r.id, which: 'out' }); }}>Out receipt</Button>}
           {r.status === 'Parked' && can('alloc.parkfix', 'edit') && <Button size="sm" variant="secondary" onClick={() => { setOg({ ...blankGate(), trucker: r.parkIn?.trucker ?? '' }); setOut(r); }}>Park out</Button>}</span>; } },
       ]} toolbar={<>
         {/* Staff review 1.2: park state and billing state filtered separately (every parked-out unit is billed on park-out). */}
@@ -711,10 +722,10 @@ export function ParkFixPage() {
       </Modal>
       {/* Staff review 1.2: Park & Fix detail — trailer, service, billing, and both gate receipts (trucker, OR/CR, driver, condition). */}
       <Modal open={!!vr} onClose={() => setView(null)} title={`Park & Fix ${vr?.id ?? ''} · ${vr?.chassisNo ?? ''}`} description={vr ? `${vr.clientName} · ${vr.branchCode}` : undefined} size="xl"
-        footer={vr && <><Button variant="ghost" icon={<Receipt className="size-4" />} onClick={() => { reprint.mutate({ id: vr.id, which: 'in' }); setReceipt({ id: vr.id, which: 'in' }); setView(null); }}>In receipt</Button>
-          {vr.status === 'Released' && <Button variant="ghost" icon={<Receipt className="size-4" />} onClick={() => { reprint.mutate({ id: vr.id, which: 'out' }); setReceipt({ id: vr.id, which: 'out' }); setView(null); }}>Out receipt</Button>}
+        footer={vr && <><Button variant="ghost" icon={<Receipt className="size-4" />} onClick={() => { setPrintNo(undefined); setReceipt({ id: vr.id, which: 'in' }); setView(null); }}>In receipt</Button>
+          {vr.status === 'Released' && <Button variant="ghost" icon={<Receipt className="size-4" />} onClick={() => { setPrintNo(undefined); setReceipt({ id: vr.id, which: 'out' }); setView(null); }}>Out receipt</Button>}
           {vr.status === 'Parked' && can('alloc.parkfix', 'edit') && <Button variant="secondary" onClick={() => { setOg({ ...blankGate(), trucker: vr.parkIn?.trucker ?? '' }); setOut(vr); setView(null); }}>Park out</Button>}
-          {!vr.dymSignoff && can('alloc.parkfix', 'check') && <Button variant="secondary" onClick={() => setDym(vr)}>DYM sign-off</Button>}
+          {needsDym(vr) && can('alloc.parkfix', 'check') && <Button variant="secondary" onClick={() => setDym(vr)}>DYM sign-off ({vr.status === 'Released' ? 'park-out' : 'park-in'})</Button>}
           <Button onClick={() => setView(null)}>Close</Button></>}>
         {vr && <Stack>
           <KeyValueGrid cols={3} items={[
@@ -729,19 +740,20 @@ export function ParkFixPage() {
             { label: 'Park charge', value: vr.service === 'Fix only' ? 'None — Fix only' : `${vr.days} d × ${formatPhp(vr.dailyRate)} = ${formatPhp(vr.charges.park)}` },
             { label: vr.status === 'Released' ? 'Total billed' : 'Estimated total to date', value: `${formatPhp(vr.status === 'Released' ? vr.billedAmount ?? vr.amountToDate : vr.amountToDate)} (handling + repair + park, VAT-${vr.charges.vatBasis} — see Charges)` },
             { label: 'Billing', value: vr.debitMemoNo ? <Link to={`/billing/memos?q=${vr.debitMemoNo}`} className="text-brand-700 hover:underline">{vr.debitMemoNo} · {formatPhp(vr.billedAmount)}</Link> : vr.billingStatus },
-            { label: 'Receipt reprints', value: String(vr.reprintCount ?? 0) },
+            { label: 'Receipts printed', value: `Park-in ${vr.printsIn ?? 0}× · Park-out ${vr.printsOut ?? 0}× (first print = original)` },
             { label: 'Last client (previous visit)', value: vr.lastClient ? `${vr.lastClient.clientName} · ${vr.lastClient.id}${vr.lastClient.parkOutAt ? ` · out ${formatDate(vr.lastClient.parkOutAt)}` : ''}` : 'First visit (proposed meaning — pending confirmation)' },
             // V1.4 row 21: Deputy Yard Manager sign-off (legacy receipt).
-            { label: 'Deputy Yard Manager sign-off', value: vr.dymSignoff ? `${userName(vr.dymSignoff.by)} · ${formatDateTime(vr.dymSignoff.at)}` : <span className="text-warning">Not signed yet</span> },
+            { label: 'DYM sign-off at park-in', value: vr.dymSignoff ? `${userName(vr.dymSignoff.by)} · ${formatDateTime(vr.dymSignoff.at)}` : <span className="text-warning">Not signed yet</span> },
+            ...(vr.status === 'Released' ? [{ label: 'DYM sign-off at park-out', value: vr.dymSignoffOut ? `${userName(vr.dymSignoffOut.by)} · ${formatDateTime(vr.dymSignoffOut.at)}` : <span className="text-warning">Not signed yet</span> }] : []),
           ]} />
           <FormSection title="Charges" description="Handling, Repair, Park charge, VAT and Total — the same figures as the receipt and the Debit Memo."><ParkCharges r={vr} /></FormSection>
           <FormSection title={`Park-in receipt ${vr.inReceiptNo ?? ''}`}><KeyValueGrid cols={4} items={gateItems(vr.parkIn)} /></FormSection>
           {vr.parkOut && <FormSection title={`Park-out receipt ${vr.outReceiptNo ?? ''}`}><KeyValueGrid cols={4} items={gateItems(vr.parkOut)} /></FormSection>}
         </Stack>}
       </Modal>
-      <PrintPreview open={!!rec} onClose={() => setReceipt(null)} title="Park & Fix receipt">{rec && receipt && <ParkReceipt r={rec} which={receipt.which} eqName={eqName} userName={userName} />}</PrintPreview>
+      <PrintPreview open={!!rec} onClose={() => setReceipt(null)} title="Park & Fix receipt" onPrint={logPrint}>{rec && receipt && <ParkReceipt r={rec} which={receipt.which} eqName={eqName} userName={userName} printNo={printNo} />}</PrintPreview>
       <ConfirmDialog open={!!dym} onClose={() => setDym(null)} loading={dymSign.isPending} confirmLabel="Sign off" title={`Deputy Yard Manager sign-off — ${dym?.chassisNo ?? ''}`} onConfirm={() => dymSign.mutate(undefined)}
-        message="Records your sign-off (name, date and time) on this Park & Fix record; it prints in the “Noted by (Deputy Yard Manager)” box of the park-in and park-out receipts, as on the legacy receipt. Recorded in the audit log." />
+        message={`Records your sign-off (name, date and time) for the ${dym?.status === 'Released' ? 'PARK-OUT' : 'PARK-IN'} of this trailer; it prints in the “Noted by (Deputy Yard Manager)” box of the ${dym?.status === 'Released' ? 'park-out' : 'park-in'} receipt, as on the legacy receipt. Park-in and park-out are signed separately. Recorded in the audit log.`} />
     </>
   );
 }

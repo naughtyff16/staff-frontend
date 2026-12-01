@@ -14,6 +14,22 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    "date": "2026-11-30",
+    "kind": "Fix",
+    "title": "Design review 25-Nov-2026 — Part A designer points (frontend only)",
+    "why": "Delbros_Design_Review_Open_Items_25Nov2026 (36 points for the designer), checked against the code and a clean data load: fix every point that is real; points needing a Delbros answer get a proposed, switchable default.",
+    "changes": [
+      "Approvals: step due time = start + timer (WF-CBW-8 now escalated, Priority High); each step shows Started / Decided / time taken / on time or late; one approval-type name list for Settings and My approvals (the never-read “Contract signature” timer is now keyed CONTRACT_APPROVAL); History shows Last step, an on-time / late mark and keeps High priority for ₱250,000+ or late decisions; one submitted time for accreditations and Days for approved ones; “Pending” settings badge renamed “Awaiting Delbros confirmation”.",
+      "Cash bonds: unpaid balances deducted once per client; Applied bonds show ₱0; refund due time (proposed setting) and notices at approval, rejection and refund; a withdrawable sample bond (CB-10); monitoring report Branch column, dd-Mon-yyyy dates and list wording.",
+      "Clients / collection / billing: Metro BICI references, documents and trail; profile tile uses the Active contract; contract quantities match the units on hire; SOA draft number plus per-send snapshot and acknowledgment log; Demand letter client listed at ₱0 AR; memos carry the source VAT basis and “Output VAT”; Pacific Movers’ negative e-wallet traced to rescue RSC-000029 and its debit memo; Aging tier text from settings.",
+      "Park & Fix: separate DYM sign-off at park-in and park-out; no internal notes on the client copy; Trailer / Truck plate labels and a condition-code key; prints counted per receipt when Print is pressed; PF-2 marked exempt from handling-in; park-out closes the linked job order (Closed by Park-out).",
+      "Job orders / rescue: Ready for sign-off (TQS) in the JO list; parts on closed JOs; no crew on Draft JOs; labor work date, laborer list and optional repair system; one On Hold spelling; one days-on-hire and days-to-expiry rule; dispatched rescue unit in status Rescue; reason text wraps; notices for every rescue.",
+      "Fleet / reports / assets: the two registered trailers are in the chassis master (62 everywhere); Standard filter (DelWater / Nakamura Type B) on the DCIR and chassis reports; report library export wording; asset dates, PO / RR sample and audit trail for every asset; seed dates use the Manila day (no one-day shift when demo data loads before 08:00).",
+      "Mock DB version 17: saved demo data reloads once on first load."
+    ],
+    "result": "Typecheck clean · 75/75 unit tests (17 new design-review regression tests) · production build passes."
+  },
+  {
     "date": "2026-11-24",
     "kind": "Fix",
     "title": "Staff UI changes V1.4 — pending staff-portal rows (frontend only)",

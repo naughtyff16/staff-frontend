@@ -523,7 +523,7 @@ export function SettingsPage() {
       <PageHeader title="System settings" description="Business-rule parameters that change without a code deployment. Every change is validated, needs a reason and an effective date, and is written to the audit log. Changes never rewrite values already stamped on documents." />
       {pending.length > 0 && <Banner tone="warning" className="mb-3" title={`${pending.length} values are proposed defaults awaiting a Delbros decision`}
         actions={<Button size="sm" variant="secondary" onClick={() => setOnlyPending(!onlyPending)}>{onlyPending ? 'Show all settings' : `Show ${pending.length} pending`}</Button>}>
-        They work as shown until the decision is made; each is marked “Pending”.
+        Proposed = the value shown is in use until Delbros confirms it; each is marked “Awaiting Delbros confirmation”. The grey line under a setting is its change history (default value, or who changed it and when).
       </Banner>}
       <Banner tone="info" className="mb-5" title="Who may edit">
         Only roles with System settings → Edit (System Administrator by default). Sensitive settings (hold, tiers, thresholds, VAT, security) are flagged; whether they need a second approver is still to be decided.{!canEdit && ' You have view-only access.'}
@@ -537,7 +537,7 @@ export function SettingsPage() {
       </Card>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Input aria-label="Search settings" placeholder="Search settings…" value={q} onChange={(e) => setQ(e.target.value)} wrapperClassName="w-80" />
-        <label className="flex items-center gap-2 text-[13px] text-ink-2"><input type="checkbox" className="accent-brand-600" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} /> Only pending decisions</label>
+        <label className="flex items-center gap-2 text-[13px] text-ink-2"><input type="checkbox" className="accent-brand-600" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} /> Only values awaiting Delbros confirmation</label>
       </div>
       {/* Staff review 1.2: index of every group (incl. the ones further down: Regulatory, Allocation, Company, Security…). */}
       {groups.length > 1 && <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs"><span className="text-muted">Jump to:</span>{groups.map((g) => <button key={g} type="button" className="rounded-full border border-line px-2.5 py-0.5 text-ink-2 hover:border-brand-600 hover:text-brand-700" onClick={() => document.getElementById(`setgrp-${g}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{g} <span className="text-muted">{rows.filter((s) => s.group === g).length}</span></button>)}</div>}
@@ -557,7 +557,7 @@ export function SettingsPage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-ink">
                         {s.label}
-                        {s.pending && <span title={s.decision ? `Pending decision ${s.decision}` : 'Pending decision'} className="ml-2 inline-block align-middle"><Badge tone="warning">Pending</Badge></span>}
+                        {s.pending && <span title={`Proposed value — in use until Delbros confirms${s.decision ? ` (decision ${s.decision})` : ''}`} className="ml-2 inline-block align-middle"><Badge tone="warning">Awaiting Delbros confirmation</Badge></span>}
                         {s.sensitive && <span className="ml-1.5 inline-block align-middle"><Badge tone="purple" dot={false}>Sensitive</Badge></span>}
                       </p>
                       {long && (s.type === 'json'
@@ -565,7 +565,7 @@ export function SettingsPage() {
                         : <p className="mt-1 text-sm font-semibold text-ink">{shown}</p>)}
                       {/* Staff review 1.2: effective date and last change on every row, and the shipped default when the value differs. */}
                       {s.updatedAt ? <p className="mt-0.5 text-[11px] text-muted">Effective {formatDate(s.effectiveFrom ?? s.updatedAt)} · last changed {formatDateTime(s.updatedAt)} by {userName(s.updatedBy)}</p>
-                        : <p className="mt-0.5 text-[11px] text-muted">Shipped default · in effect since go-live · never changed</p>}
+                        : <p className="mt-0.5 text-[11px] text-muted">Default value — not changed since go-live</p>}
                       {(() => { const dv = DEFAULT_SETTINGS.find((x) => x.key === s.key)?.value; return dv !== undefined && JSON.stringify(dv) !== JSON.stringify(s.value) ? <p className="text-[11px] text-muted">Default {fmtSetting(s, dv)}</p> : null; })()}
                       {s.scheduled && <p className="text-[11px] text-info">Changes to {fmtSetting(s, s.scheduled.value)} on {formatDate(s.scheduled.from)}</p>}
                     </div>

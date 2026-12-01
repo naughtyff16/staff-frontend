@@ -2,6 +2,7 @@ export * from './types';
 export * from './status';
 export * from './format';
 export * from './settings';
+export * from './approvalTypes';
 export * from './permissions';
 export * from './calc/rescue';
 export * from './calc/billing';

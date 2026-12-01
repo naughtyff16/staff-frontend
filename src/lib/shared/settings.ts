@@ -1,3 +1,4 @@
+import { APPROVAL_TYPE_DEFS } from './approvalTypes';
 // Configuration keys (docs/05-business-rules.md §Configuration keys). Defaults only — runtime values
 // come from system_settings and are editable in SUP-05 without a deploy (NFR-006).
 export interface SettingDef {
@@ -57,6 +58,8 @@ export const DEFAULT_SETTINGS: SettingDef[] = [
   { key: 'inv.count_cycle_days', label: 'Cycle count due after (days since last count)', group: 'Assets & Inventory', type: 'number', value: 30, rule: 'DBL-INV-004 (monthly cycle)' },
   { key: 'inv.recount_variance_qty', label: 'Variance needing recount (± units)', group: 'Assets & Inventory', type: 'number', value: 5, rule: 'DBL-INV-004 (proposed default)', pending: true },
   { key: 'clt.cash_bond_default', label: 'Default cash bond', group: 'Client & Contract', type: 'money', value: 20000, rule: 'BR-14' },
+  // Design review 25-Nov (D11): Accounting records an approved cash-bond refund within this time of the Admin approval (proposed, Q05).
+  { key: 'cb.refund_due_hours', label: 'Cash bond refund — record within (hours after approval)', group: 'Client & Contract', type: 'number', value: 48, rule: 'BR-14 (proposed, Q05)', pending: true },
   { key: 'clt.rate_variance_tolerance_pct', label: 'Contract rate variance vs template needing approval (%)', group: 'Client & Contract', type: 'number', value: 10, rule: 'DBL-ALO-001 / SCR-08 (proposed)', pending: true },
   { key: 'clt.renewal_amber_days', label: 'Contract “expiring soon” flag (days before expiry)', group: 'Client & Contract', type: 'number', value: 90, rule: 'DBL-CLT-011 (3/2/1-month notices)' },
   // Staff review 1.2: contract defaults used by Create lease contract (each contract can still change them). Term limits per type (LTL ≥ 1 year,
@@ -77,11 +80,13 @@ export const DEFAULT_SETTINGS: SettingDef[] = [
   { key: 'sal.tracker_logging_days', label: 'Tracker update counts as on time if logged within (days)', group: 'Sales targets', type: 'number', value: 1, rule: 'DBL-CLT-015 (definition Q-CLT-03)', pending: true },
   { key: 'wf.escalation_hours', label: 'Approval escalation timer — global fallback (hours)', group: 'Workflow', type: 'number', value: 48, rule: 'DBL-NOT-005' },
   // SUP-05 per-approval-type escalation timers (baseline 1–2 days, configurable per type). Read by core startWorkflow/decide.
-  ...([['PAYMENT_REQUEST', 'RFP / PCV'], ['PR_PO', 'PR / PO'], ['JOB_ORDER', 'Job order confirmation'], ['HOLD_LIFT', 'Hold-to-Active'], ['CONTRACT_SIGNATURE', 'Contract signature'], ['ACCREDITATION', 'Accreditation'], ['MEMO', 'Credit / debit memo']] as const)
-    .map(([t, l]): SettingDef => ({ key: `wf.escalation_hours.${t}`, label: `Escalation timer — ${l} (hours)`, group: 'Workflow', type: 'number', value: 48, rule: 'DBL-NOT-005' })),
+  // Design review 25-Nov (D05): names come from the shared approval-type list (same as My approvals); the contract timer is keyed
+  // CONTRACT_APPROVAL — the code contract workflows actually run under (the old CONTRACT_SIGNATURE key was never read).
+  ...(['PAYMENT_REQUEST', 'PR_PO', 'JOB_ORDER', 'HOLD_LIFT', 'CONTRACT_APPROVAL', 'ACCREDITATION', 'MEMO'] as const)
+    .map((t): SettingDef => ({ key: `wf.escalation_hours.${t}`, label: `Escalation timer — ${APPROVAL_TYPE_DEFS[t].name} (hours)`, group: 'Workflow', type: 'number', value: 48, rule: ['DBL-NOT-005', APPROVAL_TYPE_DEFS[t].rule].filter(Boolean).join(' · ') })),
   // Staff review 1.2: the IT-step timers used by the sample approvals (proposed, pending Delbros confirmation). Counted from when the step starts.
-  ...([['USER_ACCESS', 'User access', 24], ['ACCOUNT_UNLOCK', 'Account unlock', 8], ['EWA_EXTENSION', 'EWA extension', 4], ['CROSS_BRANCH_RETURN', 'Cross-branch return code', 24]] as const)
-    .map(([t, l, h]): SettingDef => ({ key: `wf.escalation_hours.${t}`, label: `Escalation timer — ${l} (hours)`, group: 'Workflow', type: 'number', value: h, rule: 'DBL-NOT-005 (proposed)', pending: true })),
+  ...([['USER_ACCESS', 24], ['ACCOUNT_UNLOCK', 8], ['EWA_EXTENSION', 4], ['CROSS_BRANCH_RETURN', 24]] as const)
+    .map(([t, h]): SettingDef => ({ key: `wf.escalation_hours.${t}`, label: `Escalation timer — ${APPROVAL_TYPE_DEFS[t].name} (hours)`, group: 'Workflow', type: 'number', value: h, rule: ['DBL-NOT-005 (proposed)', APPROVAL_TYPE_DEFS[t].rule].filter(Boolean).join(' · '), pending: true })),
   // SUP-05 configurable items added after review (gate-pass, registration, pricing, eligibility, scoring, routing)
   // Staff review 1.2: default aligned with the numbers in use (GP-MNL-000880 = prefix + 6 digits); the final format is still pending.
   { key: 'gat.gatepass_seq_digits', label: 'Gate-pass number length (digits after branch prefix)', group: 'Gate Operations', type: 'number', value: 6, rule: 'DBL-GAT-007 (Q-GAT-07)', pending: true },
@@ -170,7 +175,7 @@ export const SETTING_META: Record<string, Partial<SettingDef>> = {
 /** Full definition for the edit dialog: base def + SETTING_META + defaults inferred from type/label. */
 export function settingMeta(def: SettingDef): SettingDef {
   const m = { ...def, ...SETTING_META[def.key] };
-  if (def.key.startsWith('wf.escalation_hours.')) Object.assign(m, { ...H, min: 1, max: 168, help: m.help ?? 'Hours an approval step of this type may wait before it escalates (baseline 1–2 days).' });
+  if (def.key.startsWith('wf.escalation_hours.')) Object.assign(m, { ...H, min: 1, max: 168, help: m.help ?? 'Hours each step of this approval type may wait before it escalates. The timer length is per approval type and restarts at each step (baseline 1–2 days).' });
   if (m.type === 'money') { m.unit ??= '₱'; m.min ??= 0; m.max ??= 100_000_000; }
   if (m.type === 'percent') { m.unit ??= '%'; m.min ??= 0; m.max ??= 1; }
   if (m.type === 'number' && !m.unit) {

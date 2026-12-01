@@ -161,7 +161,11 @@ onWorkflowDone('CASH_BOND_WITHDRAWAL', (wf, ok) => {
   for (const b of db.cashBonds) {
     const w = b.withdrawals.find((x) => x.workflowId === wf.id);
     // Approved → Accounting records the refund (method, date, reference) before the bond moves to Refunded.
-    if (w) { w.status = ok ? 'Approved — awaiting refund' : 'Rejected'; b.status = ok ? 'Withdrawal Pending' : 'Held'; audit(`cashbond.withdrawal.${ok ? 'approved' : 'rejected'}`, 'cashbond', b.id, { withdrawal: w.id }); }
+    if (w) {
+      w.status = ok ? 'Approved — awaiting refund' : 'Rejected'; b.status = ok ? 'Withdrawal Pending' : 'Held'; audit(`cashbond.withdrawal.${ok ? 'approved' : 'rejected'}`, 'cashbond', b.id, { withdrawal: w.id });
+      // Design review 25-Nov (D11): notice at approval / rejection (rule N07 — the stage notices are proposed, pending Q05).
+      notify('cashbond.withdrawal', `Cash bond withdrawal ${ok ? 'approved — awaiting refund' : 'rejected'} — ${b.id}`, `${clientName(b.clientCode)} · ₱${w.amount.toLocaleString('en-PH')}${ok ? ` · Accounting to record the refund by ${formatDateTime(refundDueOf(wf.id)!)}` : ''}`, { link: `/cash-bonds?bond=${b.id}`, clientCode: b.clientCode });
+    }
   }
 });
 // SCR-08: custom contract type / rate variance approval, and termination approval.
@@ -420,6 +424,9 @@ function clientExtras(c: Client) {
     bondHeld: round2(db.cashBonds.filter((b) => b.clientCode === c.clientCode && b.status !== 'Refunded' && b.status !== 'Applied').reduce((a, b) => a + bondBalance(b), 0)),
     bondCount: db.cashBonds.filter((b) => b.clientCode === c.clientCode && b.status !== 'Refunded' && b.status !== 'Applied').length,
     nextExpiry: db.contracts.filter((x) => x.clientCode === c.clientCode && ['Active', 'Expired'].includes(x.status) && x.expiryDate && !x.renewedTo).map((x) => ({ contractNo: x.contractNo, expiryDate: x.expiryDate!, status: x.status, contractType: x.contractType })).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))[0],
+    // Design review 25-Nov (D15): the profile's "Active contracts" tile shows the next expiry of an ACTIVE contract; expired ones are only counted.
+    nextActiveExpiry: db.contracts.filter((x) => x.clientCode === c.clientCode && x.status === 'Active' && x.expiryDate && !x.renewedTo).map((x) => ({ contractNo: x.contractNo, expiryDate: x.expiryDate!, status: x.status, contractType: x.contractType })).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))[0],
+    expiredContracts: db.contracts.filter((x) => x.clientCode === c.clientCode && x.status === 'Expired' && !x.renewedTo).length,
     // Review 1.2 (client list / profile): open-ended (SPL) contract, contract types, credit term, overdue part of the outstanding balance.
     openEnded: db.contracts.find((x) => x.clientCode === c.clientCode && x.status === 'Active' && !x.expiryDate)?.contractNo,
     contractTypes: [...new Set(db.contracts.filter((x) => x.clientCode === c.clientCode && ['Active', 'Expired'].includes(x.status) && !x.renewedTo).map((x) => x.contractType))],
@@ -429,7 +436,14 @@ function clientExtras(c: Client) {
   };
 }
 // SCR-09: bond balance = received less refunded withdrawals.
-const bondBalance = (b: CashBond) => round2(b.amount - b.withdrawals.filter((w) => w.status === 'Refunded').reduce((a, w) => a + w.amount, 0));
+// Design review 25-Nov (D09): a bond Applied in full to the final bill has nothing left (₱0), like the monitoring report shows.
+const bondBalance = (b: CashBond) => (b.status === 'Applied' ? 0 : round2(b.amount - b.withdrawals.filter((w) => w.status === 'Refunded').reduce((a, w) => a + w.amount, 0)));
+/** D11: Accounting must record the refund within this many hours of the Admin approval (proposed setting, pending Q05). */
+const refundDueOf = (wfId?: string) => {
+  const wf = wfId ? db.workflows.find((x) => x.id === wfId) : undefined;
+  const at = wf?.status === 'Approved' ? [...wf.steps].reverse().find((s) => s.decidedAt)?.decidedAt : undefined;
+  return at ? addHours(at, Number(S()['cb.refund_due_hours'] ?? 48)) : undefined;
+};
 const formatPhpPlain = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // DBL-CLT-010: Active contracts move to Expired on the expiry date (run on read for the demo).
@@ -1017,7 +1031,11 @@ export const api = {
         if (wf?.status === 'Pending') a.status = ACC_STAGES[wf.currentStep] ?? a.status;
         const c = clientOf(a.clientCode);
         const step = wf?.status === 'Pending' ? wf.steps[wf.currentStep] : undefined;
-        const stageSince = wf ? (wf.currentStep > 0 ? wf.steps[wf.currentStep - 1]?.decidedAt : undefined) ?? wf.requestedAt : a.submittedAt;
+        // Design review 25-Nov (D07): for a finished workflow the last stage started when the step BEFORE the last decided step was
+        // decided (or at submission) — not at the last decision itself, which made every approved item show 0 days.
+        const lastIdx = wf ? [...wf.steps].map((s, k) => (s.decidedAt ? k : -1)).filter((k) => k >= 0).pop() : undefined;
+        const stageIdx = wf?.status === 'Pending' ? wf.currentStep : lastIdx ?? 0;
+        const stageSince = wf ? (stageIdx > 0 ? wf.steps[stageIdx - 1]?.decidedAt : undefined) ?? wf.requestedAt : a.submittedAt;
         const endAt = wf?.status === 'Pending' ? nowIso() : wf?.steps.map((s) => s.decidedAt).filter(Boolean).pop() ?? nowIso();
         const rejected = wf?.steps.find((s) => s.decision === 'Rejected');
         // Review 1.2: attempt number per client (oldest = 1) with the earlier attempt, and the closing decision (who and when).
@@ -1328,7 +1346,8 @@ export const api = {
           stepOwners: step ? db.users.filter((x) => x.realm === 'INTERNAL' && x.roles.some((r) => step.roles.includes(r))).map((x) => x.userId) : [],
           cleared: wf.steps.filter((s) => s.decision === 'Approved').map((s) => ({ label: s.label, by: s.decidedBy, at: s.decidedAt })),
         } : undefined;
-        return { ...b, branchCode: b.branchCode ?? clientOf(b.clientCode)?.branchCode, clientName: clientName(b.clientCode), balance: bondBalance(b), stage, openInfo, contractStatus: ct?.status, contractExpiry: ct?.expiryDate, workflows: b.withdrawals.map((w) => db.workflows.find((x) => x.id === w.workflowId)).filter(Boolean) };
+        const refundDueAt = open?.status === 'Approved — awaiting refund' ? refundDueOf(open.workflowId) : undefined; // D11
+        return { ...b, branchCode: b.branchCode ?? clientOf(b.clientCode)?.branchCode, clientName: clientName(b.clientCode), balance: bondBalance(b), stage, openInfo, refundDueAt, contractStatus: ct?.status, contractExpiry: ct?.expiryDate, workflows: b.withdrawals.map((w) => db.workflows.find((x) => x.id === w.workflowId)).filter(Boolean) };
       }));
     },
     async recordCashBond(b: { clientCode: string; contractNo?: string; amount: number; dateReceived: string; receiptRef: string; paymentMethod?: string; receivedBy?: string; notes?: string; receiptFile?: string; checkNo?: string; checkBank?: string; checkDate?: string; bankRef?: string; bondType?: CashBond['bondType'] }) {
@@ -1355,8 +1374,16 @@ export const api = {
       const openDm = db.memos.filter((m) => m.clientCode === b.clientCode && m.type === 'Debit' && m.status === 'Pending Approval').reduce((a, m) => a + m.amount, 0);
       const ct = b.contractNo ? db.contracts.find((x) => x.contractNo === b.contractNo) : undefined;
       const bal = bondBalance(b);
+      // Design review 25-Nov (D08): the client's unpaid balances are deducted ONCE across all of the client's bonds. Amounts
+      // already held back by the client's other open withdrawals (pending or approved, not yet refunded) count as deducted.
+      const unpaid = outstandingOf(b.clientCode), negativeWallet = w && w.balance < 0 ? -w.balance : 0;
+      const reservedElsewhere = round2(db.cashBonds.filter((x) => x.clientCode === b.clientCode && x.id !== b.id).flatMap((x) => x.withdrawals
+        .filter((ow) => ['Pending', 'Approved — awaiting refund'].includes(ow.status)).map((ow) => Math.max(0, bondBalance(x) - ow.refundable))).reduce((a, n) => a + n, 0));
+      const clientDeductions = round2(unpaid + negativeWallet + openDm);
+      const alreadyDeducted = Math.min(clientDeductions, reservedElsewhere);
+      const r = cashBondRefundable(bal, round2(unpaid - Math.min(unpaid, alreadyDeducted)), round2(negativeWallet - Math.min(negativeWallet, Math.max(0, alreadyDeducted - unpaid))), round2(openDm - Math.min(openDm, Math.max(0, alreadyDeducted - unpaid - negativeWallet))));
       return {
-        bond: bal, unpaid: outstandingOf(b.clientCode), negativeWallet: w && w.balance < 0 ? -w.balance : 0, openDm, ...cashBondRefundable(bal, outstandingOf(b.clientCode), w && w.balance < 0 ? -w.balance : 0, openDm),
+        bond: bal, unpaid, negativeWallet, openDm, alreadyDeducted, ...r,
         contractNo: b.contractNo, contractStatus: ct?.status, contractExpiry: ct?.expiryDate, contractEnded: !ct || ['Expired', 'Terminated', 'Renewed'].includes(ct.status),
       };
     },
@@ -1393,7 +1420,9 @@ export const api = {
         if (!r.method || !r.date || !r.reference.trim()) throw new ApiError('VALIDATION_FAILED', 'Refund method, date and Accounting reference are required.', 422);
         w.refund = { ...r, by: u.userId }; w.status = 'Refunded';
         b.status = bondBalance(b) <= 0 ? 'Refunded' : 'Held';
-        audit('cashbond.refunded', 'cashbond', b.id, w.refund); return b;
+        audit('cashbond.refunded', 'cashbond', b.id, w.refund);
+        notify('cashbond.withdrawal', `Cash bond refunded — ${b.id}`, `${clientName(b.clientCode)} · ₱${w.amount.toLocaleString('en-PH')} by ${r.method} on ${r.date} · ref ${r.reference}`, { link: `/cash-bonds?bond=${b.id}`, clientCode: b.clientCode }); // D11
+        return b;
       });
     },
   },
@@ -1436,7 +1465,8 @@ export const api = {
             const cond = (g?: import('../shared').GatePass) => (g ? [g.generalAssessment, g.flatTires ? `${g.flatTires} flat tire(s)` : '', g.vandalized ? 'vandalized' : '', g.remarks ?? ''].filter(Boolean).join(' · ') : undefined);
             const out = gp(e.gatePassOutNo), inn = gp(e.gatePassInNo);
             const end = e.eirInDate ? new Date(e.eirInDate).getTime() : Date.now();
-            return { ...e, daysOnHire: Math.max(0, Math.round((end - new Date(e.eirOutDate).getTime()) / 86_400_000)), conditionOut: cond(out), conditionIn: cond(inn) };
+            // Design review 25-Nov (D30a): same whole-days rule as the EIR list and Gate In (floor of elapsed days from the actual gate-out).
+            return { ...e, daysOnHire: Math.max(0, Math.floor((end - new Date(out?.actualEventAt ?? e.eirOutDate).getTime()) / 86_400_000)), conditionOut: cond(out), conditionIn: cond(inn) };
           }),
           joHistory: db.jobOrders.filter((j) => j.chassisNo === no).map((j) => { const parts = j.bom.reduce((a, b) => a + b.qty * b.unitCost, 0), labor = j.labor.reduce((a, l) => a + l.hours * l.rate, 0); return { joNo: j.joNo, date: j.createdAt, remarks: j.notes, status: j.status, parts, labor, total: parts + labor }; }),
           statusHistory: db.audit.filter((a) => a.entityType === 'chassis' && a.entityId === no),
@@ -2035,7 +2065,7 @@ export const api = {
       return tx(() => { const r = (db.unitRequests ?? []).find((x) => x.reqNo === reqNo); if (!r) throw new ApiError('NOT_FOUND', 'Unit request not found.', 404); if (r.allocated.length) throw new ApiError('INVALID_STATE', 'Release the allocated chassis first.', 409); r.status = 'Cancelled'; Object.assign(r, { cancelReason: reason.trim(), cancelledAt: nowIso(), cancelledBy: me().userId }); audit('unit_request.cancelled', 'unit_request', reqNo, { status: 'Cancelled' }, reason); return r; });
     },
     /** SCR-20 DCIR. Today = live (as of now); a past date = read-only nightly snapshot rebuilt from the audited status history. */
-    async dcir(f: { branches?: string[]; date?: string; region?: string } | string[] = {}) {
+    async dcir(f: { branches?: string[]; date?: string; region?: string; standard?: string } | string[] = {}) {
       requirePerm('alloc.dcir');
       const opt = Array.isArray(f) ? { branches: f } : f;
       return tx(() => {
@@ -2052,7 +2082,8 @@ export const api = {
           const b = a.before as { status?: import('../shared').ChassisStatus; branchCode?: string } | undefined;
           if (b?.status) s.status = b.status; if (b?.branchCode) s.branchCode = b.branchCode;
         }
-        const fleet = [...state.values()].filter((c) => inScope(c.branchCode) || me().branchAccess === 'ALL');
+        // Design review 25-Nov (D32): Standard filter — DelWater units or Nakamura (Type B) units only (CHS-009).
+        const fleet = [...state.values()].filter((c) => (inScope(c.branchCode) || me().branchAccess === 'ALL') && (!opt.standard || c.standard === opt.standard));
         const cols = ['Available', 'Allocated', 'On Hire', 'Rescue', 'Breakdown', 'In Repair', 'Parked', 'Other'] as const;
         const cats = ['TQS', 'Roadworthy', 'Minor Repair', 'Major Repair'] as const;
         const statusCol = (s: string) => ((cols as readonly string[]).includes(s) ? s : 'Other');
@@ -2135,7 +2166,7 @@ export const api = {
         if (handlingIn > 0 && handlingTiming === 'park_in') {
           const hc = parkFixCharges({ days: 0, dailyRate: 0, service: 'Fix only', handling: handlingIn, repair: 0, vatBasis: (S()['alo.parkfix_vat_basis'] ?? 'inclusive') as ParkFixVatBasis, vatPct: Number(S()['fin.vat_pct'] ?? 0.12) });
           handlingDmNo = nextNo('DM', 'DM-', 6);
-          db.memos.unshift({ memoNo: handlingDmNo, type: 'Debit', clientCode: p.clientCode, referenceType: 'Park & Fix', referenceId: id, amount: hc.total, reason: `Park & Fix ${no} — handling-in charge ${handlingIn.toLocaleString('en-PH')} (VAT ${hc.vatBasis}, VAT ₱${hc.vat}) — billed at park-in (DBL-ALO-005, proposed)`, status: 'Posted', createdAt: nowIso() });
+          db.memos.unshift({ memoNo: handlingDmNo, type: 'Debit', clientCode: p.clientCode, referenceType: 'Park & Fix', referenceId: id, amount: hc.total, reason: `Park & Fix ${no} — handling-in charge ${handlingIn.toLocaleString('en-PH')} (VAT ${hc.vatBasis}, VAT ₱${hc.vat}) — billed at park-in (DBL-ALO-005, proposed)`, status: 'Posted', createdAt: nowIso(), vatTreatment: hc.vatBasis === 'inclusive' ? 'VAT-inclusive' : 'VAT-exclusive' }); // D20
         }
         const r: import('../shared').ParkFixRecord = { id, chassisNo: no, clientOwned: true, chassisType: p.chassisType, plateNo: p.plateNo?.trim().toUpperCase(), clientCode: p.clientCode, branchCode: p.branchCode, reason: repairs ? 'Awaiting Repair' : p.reason,
           handlingIn, handlingTiming, handlingDmNo,
@@ -2167,8 +2198,11 @@ export const api = {
         const memoNo = nextNo('DM', 'DM-', 6);
         const php = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
         db.memos.unshift({ memoNo, type: 'Debit', clientCode: r.clientCode, referenceType: 'Park & Fix', referenceId: r.id, joNo: r.joNo, amount,
-          reason: `Park & Fix ${r.chassisNo} (${r.service ?? 'Park only'}) — handling ${php(c.handling)}${r.handlingDmNo ? ` (billed at park-in on ${r.handlingDmNo})` : ''} + repair ${php(c.repair)} + park ${r.service === 'Fix only' ? 'none (Fix only)' : `${days} day(s) × ₱${r.dailyRate} = ${php(c.park)}`}; VAT ${c.vatBasis} ${php(c.vat)}; total ${php(c.total)}${c.interimBilled ? ` less interim ${php(c.interimBilled)}` : ''} (DBL-ALO-005)`, status: 'Posted', createdAt: nowIso() });
+          reason: `Park & Fix ${r.chassisNo} (${r.service ?? 'Park only'}) — handling ${php(c.handling)}${r.handlingDmNo ? ` (billed at park-in on ${r.handlingDmNo})` : ''} + repair ${php(c.repair)} + park ${r.service === 'Fix only' ? 'none (Fix only)' : `${days} day(s) × ₱${r.dailyRate} = ${php(c.park)}`}; VAT ${c.vatBasis} ${php(c.vat)}; total ${php(c.total)}${c.interimBilled ? ` less interim ${php(c.interimBilled)}` : ''} (DBL-ALO-005)`, status: 'Posted', createdAt: nowIso(), vatTreatment: c.vatBasis === 'inclusive' ? 'VAT-inclusive' : 'VAT-exclusive' }); // D20: same basis as the receipt
         r.billingStatus = 'Billed'; r.debitMemoNo = memoNo; r.billedAmount = amount;
+        // Design review 25-Nov (D30f): the park-out is the client trailer's departure — it closes the linked job order (client units never pass Gate Out).
+        const pj = r.joNo ? db.jobOrders.find((j) => j.joNo === r.joNo && j.status === 'Closed by R&M') : undefined;
+        if (pj) { pj.status = 'Closed by Park-out'; pj.parkOut = { parkFixId: r.id, receiptNo: r.outReceiptNo!, at: nowIso() }; (pj.history ??= []).push({ at: nowIso(), by: me().userId, status: 'Closed by Park-out', note: `Trailer parked out on ${r.outReceiptNo}` }); audit('jo.closed_by_parkout', 'jo', pj.joNo, { parkFix: r.id, receipt: r.outReceiptNo }); }
         audit('parkfix.out', 'parkfix', r.id, { outReceiptNo: r.outReceiptNo, days, amount, debitMemoNo: memoNo, charges: c });
         return { ...r, days, amount };
       });
@@ -2179,14 +2213,23 @@ export const api = {
       await delay();
       return tx(() => {
         const r = db.parkFix.find((x) => x.id === id); if (!r) throw new ApiError('NOT_FOUND', 'Record not found.', 404);
-        if (r.dymSignoff) throw new ApiError('INVALID_STATE', `Already signed off by ${db.users.find((x) => x.userId === r.dymSignoff!.by)?.name ?? r.dymSignoff.by}.`, 409);
-        r.dymSignoff = { by: u.userId, at: nowIso(), note: note?.trim() || undefined };
-        audit('parkfix.dym_signoff', 'parkfix', id, { by: u.userId }); return r;
+        // Design review 25-Nov (D23): one sign-off at park-in and another at park-out; each receipt prints its own.
+        const atOut = r.status === 'Released';
+        const done = atOut ? r.dymSignoffOut : r.dymSignoff;
+        if (done) throw new ApiError('INVALID_STATE', `Already signed off${atOut ? ' at park-out' : ''} by ${db.users.find((x) => x.userId === done.by)?.name ?? done.by}.`, 409);
+        const so = { by: u.userId, at: nowIso(), note: note?.trim() || undefined };
+        if (atOut) r.dymSignoffOut = so; else r.dymSignoff = so;
+        audit('parkfix.dym_signoff', 'parkfix', id, { by: u.userId, stage: atOut ? 'park-out' : 'park-in' }); return r;
       });
     },
     async reprintParkReceipt(id: string, which: 'in' | 'out') {
       requirePerm('alloc.parkfix');
-      return tx(() => { const r = db.parkFix.find((x) => x.id === id); if (!r) throw new ApiError('NOT_FOUND', 'Record not found.', 404); r.reprintCount = (r.reprintCount ?? 0) + 1; audit('parkfix.receipt_reprinted', 'parkfix', id, { which, reprint: r.reprintCount }); return r.reprintCount; });
+      // Design review 25-Nov (D25): counted only when Print is pressed, separately for the park-in and park-out receipt.
+      // The first print is the original; every later print of the same receipt is REPRINT #n.
+      return tx(() => { const r = db.parkFix.find((x) => x.id === id); if (!r) throw new ApiError('NOT_FOUND', 'Record not found.', 404);
+        const n = which === 'in' ? (r.printsIn = (r.printsIn ?? 0) + 1) : (r.printsOut = (r.printsOut ?? 0) + 1);
+        r.reprintCount = Math.max(0, (r.printsIn ?? 0) - 1) + Math.max(0, (r.printsOut ?? 0) - 1);
+        audit(n > 1 ? 'parkfix.receipt_reprinted' : 'parkfix.receipt_printed', 'parkfix', id, { which, print: n }); return n; });
     },
   },
 
@@ -2295,7 +2338,7 @@ export const api = {
       if (r.status !== 'Completed' || !r.chargeable || !r.total) throw new ApiError('INVALID_STATE', 'A Debit Memo needs a completed, chargeable rescue with a total.', 409);
       if (r.debitMemoNo) throw new ApiError('DUPLICATE', `Debit Memo ${r.debitMemoNo} already exists for ${no}.`, 409);
       const dm = nextNo('DM', 'DM-', 6);
-      db.memos.unshift({ memoNo: dm, type: 'Debit', clientCode: r.clientCode, referenceType: 'Rescue', referenceId: no, amount: r.total, reason: 'Rescue charge (BR-11)', status: 'Posted', createdAt: nowIso() });
+      db.memos.unshift({ memoNo: dm, type: 'Debit', clientCode: r.clientCode, referenceType: 'Rescue', referenceId: no, amount: r.total, reason: 'Rescue charge (BR-11)', status: 'Posted', createdAt: nowIso(), vatTreatment: 'VAT-inclusive' }); // D20: the rescue total already includes the 12% VAT (BR-11)
       r.debitMemoNo = dm;
       ewalletPost(r.clientCode, 'Deduction', -r.total, 'Debit Memo', dm, `Rescue ${no}`);
       r.ewalletBalanceAfter = db.ewallets.find((e) => e.clientCode === r.clientCode)?.balance;
@@ -2331,6 +2374,7 @@ export const api = {
           ...(j.labor.length || ['Ongoing', 'On Hold'].includes(j.status) || j.closedAt ? [{ at: j.labor.map((l) => l.date).sort()[0], status: 'Ongoing', note: 'Work started' }] : []),
           ...(j.status === 'On Hold' ? [{ status: 'On Hold', note: j.holdReason }] : []), ...(j.closedAt ? [{ at: j.closedAt, status: 'Closed by R&M' }] : []),
           ...(j.eirOut ? [{ at: j.eirOut.at, status: 'Closed by EIR Out', note: `Departed on ${j.eirOut.gatePassNo} · ${j.eirOut.eirNo}` }] : []),
+          ...(j.parkOut ? [{ at: j.parkOut.at, status: 'Closed by Park-out', note: `Trailer parked out on ${j.parkOut.receiptNo}` }] : []),
         ];
         const cc = j.chargeClientCode ?? (j.chargeable ? db.chassis.find((c) => c.chassisNo === j.chassisNo)?.currentClientCode : undefined);
         return { jo: j, history, daysOpen: daysBetween(j.createdAt, j.closedAt ?? nowIso()), chargeClient: cc ? { clientCode: cc, clientName: clientName(cc) } : undefined,
@@ -2432,9 +2476,17 @@ export const api = {
       audit('jo.bom', 'jo', no, lines); persist();
       return structuredClone(j);
     },
-    async addLabor(no: string, l: { worker: string; hours: number; rate: number; shift: JobOrder['labor'][number]['shift'] }) {
+    // Design review 25-Nov (D28): the work date is entered on the form (default today, no future dates); the repair system is optional (Q13).
+    async addLabor(no: string, l: { worker: string; hours: number; rate: number; shift: JobOrder['labor'][number]['shift']; date?: string; system?: string }) {
       requirePerm('repair.bom', 'add');
-      return tx(() => { const j = db.jobOrders.find((x) => x.joNo === no)!; j.labor.push({ ...l, date: manilaToday() }); audit('jo.labor', 'jo', no, l); return j; });
+      return tx(() => {
+        const j = db.jobOrders.find((x) => x.joNo === no)!;
+        const date = l.date || manilaToday();
+        if (date > manilaToday()) throw new ApiError('VALIDATION_FAILED', 'The work date cannot be in the future.', 422, { date: 'Today or earlier' });
+        if (!l.worker.trim()) throw new ApiError('VALIDATION_FAILED', 'Choose the laborer.', 422, { worker: 'Required' });
+        if (l.system && !j.categories.includes(l.system as never)) throw new ApiError('VALIDATION_FAILED', 'Pick one of this job order\'s repair systems.', 422, { system: 'Not on this job order' });
+        j.labor.push({ worker: l.worker.trim(), hours: l.hours, rate: l.rate, shift: l.shift, date, system: l.system || undefined }); audit('jo.labor', 'jo', no, { ...l, date }); return j;
+      });
     },
     // SCR-27 (DBL-RM-005/006/007). Filters: pay period / date range (labor date, JO close date), branch, week start for capacity.
     // Laborer ID / worker type and capacity / shift figures are sample values until the HRIS feed (Q-RM-01) and shift windows (Q-RM-02) are confirmed.
@@ -3084,7 +3136,7 @@ export const api = {
       const memoNo = nextNo('DM', 'DM-', 6);
       const chain = memoApprovalChain('Debit', 'Dishonoured check penalty');
       db.memos.unshift({ memoNo, type: 'Debit', clientCode: r.clientCode, referenceInvoiceNo: r.applications[0]?.invoiceNo, referenceType: 'Receipt', referenceId: receiptNo, amount: penalty, reason: `Dishonoured check ${r.bank ?? ''} ${r.checkNo ?? ''} — ${reason}`.trim(), category: 'Dishonoured check penalty',
-        status: 'Pending Approval', createdAt: nowIso(), createdBy: me().userId, source: 'Auto', evidence: [], approvalChain: chain.map((s) => s.label) });
+        status: 'Pending Approval', createdAt: nowIso(), createdBy: me().userId, source: 'Auto', evidence: [], approvalChain: chain.map((s) => s.label), vatTreatment: 'VAT-exempt' }); // D20
       const wf = startWorkflow('MEMO', `Debit memo ${memoNo} — ${c.clientName} (dishonoured check)`, 'memo', memoNo, chain.map((s) => ({ label: s.label, roles: [...s.roles] as RoleCode[] })), penalty);
       db.memos[0].workflowId = wf.id;
       r.status = 'Bounced'; r.depositStatus = 'Returned'; r.penaltyMemoNo = memoNo; r.bounceReason = reason.trim(); r.bouncedBy = me().userId; r.bouncedAt = nowIso();
@@ -3364,7 +3416,9 @@ export const api = {
             })(),
           };
         });
-        const clients = f.includeZero ? all : all.filter((c) => c.total > 0);
+        // Design review 25-Nov (D19): a client at the Demand letter stage stays on the list even when its AR balance is ₱0 (the account was
+        // endorsed to Legal and written off from AR — e.g. Defunct Transport, DL-2026-0007), so the stage filter always finds it. Totals are unchanged.
+        const clients = f.includeZero ? all : all.filter((c) => c.total > 0 || c.stage === 'Demand Letter');
         const byBranch = db.branches.filter((b) => !b.isHeadOffice).map((b) => { const cs = clients.filter((c) => c.branchCode === b.code); const row: Record<string, number | string> = { branch: b.code }; let sum = 0; for (const k of AGING_BUCKETS) { const v = round2(cs.reduce((a, c) => a + c[k.key], 0)); row[k.key] = v; sum += v; } return { row, sum }; }).filter((x) => x.sum > 0).map((x) => x.row as { branch: string } & Omit<AgingBuckets, 'total'>);
         const overdue = round2(total.total - total.current);
         const liftQueue = db.workflows.filter((w) => w.matrixCode === 'HOLD_LIFT' && w.status === 'Pending').map((w) => ({ id: w.id, clientCode: w.subjectId, clientName: clientName(w.subjectId), amount: w.amount ?? 0, tier: w.steps[w.currentStep]?.label ?? '', dueAt: w.steps[w.currentStep]?.dueAt, escalated: !!w.steps[w.currentStep]?.dueAt && w.steps[w.currentStep].dueAt! < nowIso() }));
@@ -3412,7 +3466,10 @@ export const api = {
         let cc = db.collections.find((x) => x.clientCode === code);
         if (!cc) { cc = { clientCode: code, stage: 'None', actions: [] }; db.collections.push(cc); }
         if (input.channel === 'Courier' && !input.courier?.trim()) throw new ApiError('VALIDATION_FAILED', 'Select the courier.', 422, { courier: 'Required for courier delivery' });
+        // Design review 25-Nov (D18): each send gets its own number and keeps what that statement showed (as-of, balance, overdue, lines).
+        const ag = agingFor(code);
         const send: import('../shared').SoaSend = { id: uid(), soaNo: nextNo('SOA', `SOA-${new Date().getFullYear()}-`, 5), at: nowIso(), by: me().userId, channel: input.channel, to: input.to.trim(), trackingNo: input.trackingNo?.trim() || undefined,
+          asOf: nowIso(), balance: ag.total, overdue: round2(ag.total - ag.current), lineCount: db.invoices.filter((i) => i.clientCode === code && i.status !== 'Draft').length,
           // V1.4 row 48 (CNC-005): courier company, named recipient and the delivery result (In transit until recorded).
           courier: input.channel === 'Courier' ? input.courier?.trim() : undefined, recipientName: input.recipientName?.trim() || undefined, delivery: input.channel === 'Courier' ? { status: 'In transit' } : undefined };
         (cc.soaSends ??= []).unshift(send); cc.acknowledgedAt = undefined;
@@ -3443,7 +3500,9 @@ export const api = {
         const cc = db.collections.find((x) => x.clientCode === code);
         if (!cc?.soaSends?.length) throw new ApiError('INVALID_STATE', 'Send the SOA before recording the acknowledgment.', 409);
         if (!date || date > nowIso().slice(0, 10)) throw new ApiError('VALIDATION_FAILED', 'Acknowledgment date cannot be in the future.', 422, { date: 'Today or earlier' });
-        cc.acknowledgedAt = `${date}T00:00:00.000Z`; cc.actions.unshift({ at: nowIso(), action: 'SOA acknowledged by client', by: me().userId, notes: date });
+        cc.acknowledgedAt = `${date}T00:00:00.000Z`; cc.actions.unshift({ at: nowIso(), action: `SOA ${cc.soaSends[0].soaNo} acknowledged by client`, by: me().userId, notes: date });
+        // Design review 25-Nov (D18): the acknowledgment is kept on the SOA it belongs to, so every sent SOA has its own ack record.
+        Object.assign(cc.soaSends[0], { acknowledgedAt: cc.acknowledgedAt, ackRecordedBy: me().userId, ackRecordedAt: nowIso() });
         audit('soa.acknowledged', 'client', code, { date }); return cc;
       });
     },
@@ -3480,7 +3539,9 @@ export const api = {
         const lines = rows.map((r) => { run = round2(run + r.debit - r.credit); return { ...r, balance: run }; });
         const cc = db.collections.find((x) => x.clientCode === code);
         return {
-          soaNo: cc?.soaSends?.[0]?.soaNo ?? `SOA-${new Date().getFullYear()}-${String((db.seq.SOA ?? 0) + 1).padStart(5, '0')}`, client: c, asOf: nowIso(), aging: agingFor(code), lines,
+          // Design review 25-Nov (D18): today's statement is a draft — it is NOT labelled with the number of an SOA already sent. It shows
+          // the next number, which is given only when it is sent; each sent SOA keeps its own number and snapshot in the send log.
+          soaNo: `SOA-${new Date().getFullYear()}-${String((db.seq.SOA ?? 0) + 1).padStart(5, '0')}`, isDraft: true, lastSent: cc?.soaSends?.[0], client: c, asOf: nowIso(), aging: agingFor(code), lines,
           ewallet: db.ewallets.find((e) => e.clientCode === code), cashBond: db.cashBonds.filter((b) => b.clientCode === code && b.status === 'Held').reduce((a, b) => a + b.amount, 0), stage: cc?.stage ?? 'None',
           contracts: db.contracts.filter((k) => k.clientCode === code && ['Active', 'Signed', 'Notarized'].includes(k.status)).map((k) => k.contractNo),
           sends: cc?.soaSends ?? [], acknowledgedAt: cc?.acknowledgedAt, nextActionDue: cc?.nextActionDue, preparedBy: u.realm === 'INTERNAL' ? u.name : undefined,
@@ -3875,6 +3936,7 @@ export const api = {
       });
     },
     /** DBL-RPT-010…016 Standard Report Viewer datasets. Rows carry _date/_branch/_client for the shared filter panel. */
+    // Design review 25-Nov (D32): the chassis reports carry the Standard (DelWater / Nakamura Type B) as a filterable column.
     async run(code: string, f: { from?: string; to?: string; branch?: string; client?: string } = {}) {
       const item = api.reports.catalog().find((r) => r.code === code);
       if (!item) throw new ApiError('NOT_FOUND', `Report ${code} not found.`, 404);
@@ -3889,18 +3951,18 @@ export const api = {
       const MONTHS = ['Oct', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep'];
       const defCost = Number(S()['reg.renewal_cost_default'] ?? 1800);
       const D: Record<string, () => { cols: Col[]; rows: Record<string, unknown>[] }> = {
-        alloc: () => ({ cols: [c('chassisNo', 'Chassis'), c('branch', 'Branch'), c('type', 'Equipment type'), c('client', 'Client'), c('contract', 'Contract'), c('date', 'Allocated'), c('expectedReturn', 'Expected return')],
-          rows: db.chassis.filter((x) => x.allocation).map((x) => ({ chassisNo: x.chassisNo, branch: x.branchCode, type: db.equipmentTypes.find((e) => e.code === x.chassisType)?.name, client: cn(x.allocation!.clientCode), contract: x.allocation!.contractNo, date: x.allocation!.date.slice(0, 10), expectedReturn: x.allocation!.expectedReturn?.slice(0, 10), _date: x.allocation!.date, _branch: x.branchCode, _client: x.allocation!.clientCode })) }),
+        alloc: () => ({ cols: [c('chassisNo', 'Chassis'), c('branch', 'Branch'), c('type', 'Equipment type'), c('standard', 'Standard', 'filter'), c('client', 'Client'), c('contract', 'Contract'), c('date', 'Allocated'), c('expectedReturn', 'Expected return')],
+          rows: db.chassis.filter((x) => x.allocation).map((x) => ({ chassisNo: x.chassisNo, branch: x.branchCode, standard: x.standard === 'Nakamura' ? 'Nakamura (Type B)' : 'DelWater', type: db.equipmentTypes.find((e) => e.code === x.chassisType)?.name, client: cn(x.allocation!.clientCode), contract: x.allocation!.contractNo, date: x.allocation!.date.slice(0, 10), expectedReturn: x.allocation!.expectedReturn?.slice(0, 10), _date: x.allocation!.date, _branch: x.branchCode, _client: x.allocation!.clientCode })) }),
         rescue: () => ({ cols: [c('rescueNo', 'Rescue no.'), c('requested', 'Requested'), c('client', 'Client'), c('chassisNo', 'Chassis'), c('location', 'Location'), c('status', 'Status'), c('urgent', 'Urgent'), c('responseHrs', 'Response (h)', 'num'), c('total', 'Charge', 'money')],
           rows: db.rescues.map((r) => ({ rescueNo: r.rescueNo, requested: r.requestedAt.slice(0, 16).replace('T', ' '), client: cn(r.clientCode), chassisNo: r.chassisNo, location: r.locationText, status: r.status, urgent: r.urgent ? 'Yes' : 'No', responseHrs: r.dispatchedAt ? Math.round((new Date(r.dispatchedAt).getTime() - new Date(r.requestedAt).getTime()) / 360000) / 10 : undefined, total: r.total, _date: r.requestedAt, _branch: r.branchCode, _client: r.clientCode })) }),
         repair: () => ({ cols: [c('joNo', 'JO no.'), c('chassisNo', 'Chassis'), c('branch', 'Branch'), c('source', 'Source'), c('categories', 'Categories'), c('status', 'Status'), c('created', 'Created'), c('chargeable', 'Chargeable')],
           rows: db.jobOrders.map((j) => ({ joNo: j.joNo, chassisNo: j.chassisNo, branch: j.branchCode, source: j.source, categories: j.categories.join(', '), status: j.status, created: j.createdAt.slice(0, 10), chargeable: j.chargeable ? 'Yes' : 'No', _date: j.createdAt, _branch: j.branchCode })) }),
         joaudit: () => ({ cols: [c('joNo', 'JO no.'), c('chassisNo', 'Chassis'), c('status', 'Status'), c('parts', 'Parts cost', 'money'), c('labor', 'Labor cost', 'money'), c('total', 'Total', 'money'), c('createdBy', 'Created by'), c('approvedBy', 'Approved by'), c('confirmedBy', 'Confirmed by'), c('closed', 'Closed')],
           rows: db.jobOrders.map((j) => { const parts = j.bom.reduce((a, b) => a + b.qty * b.unitCost, 0), labor = j.labor.reduce((a, l) => a + l.hours * l.rate, 0); return { joNo: j.joNo, chassisNo: j.chassisNo, status: j.status, parts, labor, total: parts + labor, createdBy: un(j.createdBy), approvedBy: un(j.approvedBy), confirmedBy: un(j.confirmedBy), closed: j.closedAt?.slice(0, 10), _date: j.createdAt, _branch: j.branchCode }; }) }),
-        equip: () => ({ cols: [c('chassisNo', 'Chassis'), c('type', 'Equipment type'), c('branch', 'Branch'), c('status', 'Status'), c('assessment', 'Assessment'), c('owner', 'Owner'), c('since', 'Status since'), c('days', 'Days in status', 'num')],
-          rows: db.chassis.map((x) => ({ chassisNo: x.chassisNo, type: db.equipmentTypes.find((e) => e.code === x.chassisType)?.name, branch: x.branchCode, status: x.status, assessment: x.generalAssessment, owner: x.owner, since: x.statusSince.slice(0, 10), days: Math.max(0, daysBetween(x.statusSince, nowIso())), _branch: x.branchCode, _client: x.currentClientCode })) }),
-        partner: () => ({ cols: [c('chassisNo', 'Chassis'), c('owner', 'Partner'), c('ownerEq', "Owner's equipment #"), c('branch', 'Branch'), c('status', 'Status'), c('client', 'Current client')],
-          rows: db.chassis.filter((x) => x.owner !== 'DELWATER').map((x) => ({ chassisNo: x.chassisNo, owner: x.owner, ownerEq: x.ownerEquipmentNo, branch: x.branchCode, status: x.status, client: x.currentClientCode ? cn(x.currentClientCode) : '—', _branch: x.branchCode, _client: x.currentClientCode })) }),
+        equip: () => ({ cols: [c('chassisNo', 'Chassis'), c('type', 'Equipment type'), c('standard', 'Standard', 'filter'), c('branch', 'Branch'), c('status', 'Status'), c('assessment', 'Assessment'), c('owner', 'Owner'), c('since', 'Status since'), c('days', 'Days in status', 'num')],
+          rows: db.chassis.map((x) => ({ chassisNo: x.chassisNo, type: db.equipmentTypes.find((e) => e.code === x.chassisType)?.name, standard: x.standard === 'Nakamura' ? 'Nakamura (Type B)' : 'DelWater', branch: x.branchCode, status: x.status, assessment: x.generalAssessment, owner: x.owner, since: x.statusSince.slice(0, 10), days: Math.max(0, daysBetween(x.statusSince, nowIso())), _branch: x.branchCode, _client: x.currentClientCode })) }),
+        partner: () => ({ cols: [c('chassisNo', 'Chassis'), c('standard', 'Standard', 'filter'), c('owner', 'Partner'), c('ownerEq', "Owner's equipment #"), c('branch', 'Branch'), c('status', 'Status'), c('client', 'Current client')],
+          rows: db.chassis.filter((x) => x.owner !== 'DELWATER').map((x) => ({ chassisNo: x.chassisNo, standard: x.standard === 'Nakamura' ? 'Nakamura (Type B)' : 'DelWater', owner: x.owner, ownerEq: x.ownerEquipmentNo, branch: x.branchCode, status: x.status, client: x.currentClientCode ? cn(x.currentClientCode) : '—', _branch: x.branchCode, _client: x.currentClientCode })) }),
         lead: () => ({ cols: [c('clientCode', 'Code'), c('name', 'Prospect / client'), c('status', 'Status'), c('source', 'Source'), c('ae', 'Account executive'), c('created', 'Created')],
           rows: db.clients.filter((x) => ['Draft', 'Prospect', 'Lead'].includes(x.status)).map((x) => ({ clientCode: x.clientCode, name: x.clientName, status: x.status, source: x.registrationSource, ae: un(x.aeAssigned), created: x.createdAt.slice(0, 10), _date: x.createdAt, _branch: x.branchCode, _client: x.clientCode })) }),
         accred: () => ({ cols: [c('id', 'Ref'), c('client', 'Client'), c('status', 'Status'), c('submitted', 'Submitted'), c('grade', 'Grade'), c('result', 'C&C result')],
@@ -3971,18 +4033,23 @@ export const api = {
         ewl: () => ({ cols: [c('id', 'Txn'), c('at', 'Date'), c('client', 'Client'), c('type', 'Type'), c('amount', 'Amount', 'money'), c('balance', 'Balance after', 'money'), c('ref', 'Reference')],
           rows: db.ewalletTxns.map((t) => ({ id: t.id, at: t.at.slice(0, 10), client: cn(t.clientCode), type: t.type, amount: t.amount, balance: t.balanceAfter, ref: `${t.referenceType} ${t.referenceId ?? ''}`, _date: t.at, _client: t.clientCode })) }),
         // V1.4 row 47: held / withdrawal / refunded detail per bond, and the ledger balance it reconciles to (received − refunded = balance).
-        cashbond: () => ({ cols: [c('id', 'Ref'), c('client', 'Client'), c('contract', 'Contract'), c('amount', 'Received amount', 'money'), c('received', 'Received'), c('receipt', 'Receipt'), c('status', 'Status', 'filter'),
+        // Design review 25-Nov (D13): Branch column (so the Branch filter has something to match), dd-Mon-yyyy dates, and the same
+        // status wording as the Cash bonds list (e.g. "Approved — awaiting refund", "Pending Admin").
+        cashbond: () => ({ cols: [c('id', 'Ref'), c('client', 'Client'), c('branch', 'Branch', 'filter'), c('contract', 'Contract'), c('amount', 'Received amount', 'money'), c('received', 'Received'), c('receipt', 'Receipt'), c('status', 'Status', 'filter'),
           c('withdrawal', 'Withdrawal (requested · reason · stage)'), c('refund', 'Refund (date · reference · method)'), c('refunded', 'Refunded', 'money'), c('held', 'Held balance', 'money'), c('reconciles', 'Ledger check')],
           rows: db.cashBonds.map((b) => {
             const w = b.withdrawals[0]; const refunded = round2(b.withdrawals.filter((x) => x.status === 'Refunded').reduce((a, x) => a + x.amount, 0)); const bal = bondBalance(b);
             const wf = w ? db.workflows.find((x) => x.id === w.workflowId) : undefined; const stage = w?.status === 'Pending' && wf ? `Pending ${wf.steps[wf.currentStep]?.label ?? ''}` : w?.status;
             const held = b.status === 'Applied' || b.status === 'Refunded' ? 0 : bal;
-            return { id: b.id, client: cn(b.clientCode), contract: b.contractNo, amount: b.amount, received: b.dateReceived, receipt: b.receiptRef, status: b.status,
+            const open = b.withdrawals.find((x) => !['Rejected', 'Refunded'].includes(x.status)); const owf = open ? db.workflows.find((x) => x.id === open.workflowId) : undefined;
+            const listStage = owf?.status === 'Pending' ? `Pending ${owf.steps[owf.currentStep]?.label}` : open?.status === 'Approved — awaiting refund' ? 'Approved — awaiting refund' : b.status === 'Held' && w?.status === 'Rejected' ? 'Held (last request rejected)' : b.status;
+            const due = open?.status === 'Approved — awaiting refund' ? refundDueOf(open.workflowId) : undefined;
+            return { id: b.id, client: cn(b.clientCode), branch: b.branchCode ?? clientOf(b.clientCode)?.branchCode, contract: b.contractNo, amount: b.amount, received: formatDate(b.dateReceived), receipt: b.receiptRef, status: listStage + (due ? ` · refund due ${formatDateTime(due)}` : ''),
               withdrawal: w ? `₱${w.amount.toLocaleString('en-PH')} · ${w.reason} · ${stage}` : b.status === 'Applied' ? `Applied — ${b.notes ?? 'to the final bill'}` : '—',
-              refund: b.withdrawals.filter((x) => x.refund).map((x) => `${x.refund!.date} · ${x.refund!.reference} · ${x.refund!.method}`).join('; ') || '—',
+              refund: b.withdrawals.filter((x) => x.refund).map((x) => `${formatDate(x.refund!.date)} · ${x.refund!.reference} · ${x.refund!.method}`).join('; ') || '—',
               refunded, held, reconciles: (() => { const applied = b.status === 'Applied' ? bal : 0; const ok = round2(b.amount - refunded - applied) === held;
                 return ok ? `OK — ₱${b.amount.toLocaleString('en-PH')} received − ₱${refunded.toLocaleString('en-PH')} refunded${applied ? ` − ₱${applied.toLocaleString('en-PH')} applied to the final bill` : ''} = ₱${held.toLocaleString('en-PH')} held` : 'Check ledger'; })(),
-              _date: b.dateReceived, _client: b.clientCode };
+              _date: b.dateReceived, _client: b.clientCode, _branch: b.branchCode ?? clientOf(b.clientCode)?.branchCode };
           }) }),
         ap: () => ({ cols: [c('doc', 'Document'), c('kind', 'Kind'), c('payee', 'Payee / vendor'), c('ref', 'Reference'), c('amount', 'Amount', 'money'), c('due', 'Due / invoice date'), c('status', 'Status')],
           rows: [...db.paymentRequests.map((p) => ({ doc: p.docNo, kind: p.type, payee: p.payee, ref: `${p.referenceType} ${p.referenceId}`, amount: p.amount, due: p.dueDate || '—', status: p.status, _date: p.createdAt })),
