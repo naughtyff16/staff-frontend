@@ -4,6 +4,18 @@ Temporary log of the correction and UI/UX work, newest first, so the team can fo
 The same entries open from the sticky “Change log” button (bottom-right) on both sign-in pages while `app-config.json` has `"showChangeLog": true`.
 Source of truth: `src/lib/shared/changelog.ts` — regenerate this file with `node scripts/changelog-md.mjs`.
 
+## 02-Dec-2026
+
+### Delbros reply 02-Dec-2026 — invoice number from the BIR invoice booklet (M10); Procurement edits vendors `Fix`
+
+**Why:** Delbros decided the invoice number is typed by Accounting from the BIR-registered invoice booklet and is editable, not system generated (decision 4 / Designer Fix List M10), and that the Delbros team must be able to edit vendor / supplier records (decision 7).
+
+- Bill generation: each draft has a required "Invoice no. (from the invoice booklet)" field (hint: last number issued for the branch). Finalize refuses a missing, malformed (3–30 letters, digits, - or /), already-used or repeated number; numbers are upper-cased with spaces removed. The INV- counter is no longer used.
+- Invoice page: "Correct invoice no." (billing approve permission) with a reason, while no receipt, credit or memo refers to the invoice; the old number stays in the history and audit trail (invoice.number_changed).
+- Vendors: Procurement (prc.vendor) opens Master data → Vendors (new menu item "Vendors & suppliers" under Procurement) and can add and edit vendor records, including vendor portal access; the other master data tabs stay with System Admin.
+
+**Result:** clientDecisions.test.ts (5 new tests) · 80/80 unit tests · typecheck clean.
+
 ## 30-Nov-2026
 
 ### Design review 25-Nov-2026 — Part A designer points (frontend only) `Fix`

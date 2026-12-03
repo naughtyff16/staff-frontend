@@ -120,8 +120,8 @@ export function BillingRunPage() {
   const [adj, setAdj] = useState<Record<string, Adj[]>>({});
   const [corr, setCorr] = useState<Record<string, Corr>>({});
   const [skip, setSkip] = useState<Record<string, 'discard' | 'unselect'>>({});
-  const [refs, setRefs] = useState<Record<string, { clientRef?: string; remarks?: string }>>({});
-  const setRef = (code: string, k: 'clientRef' | 'remarks', v: string) => setRefs({ ...refs, [code]: { ...refs[code], [k]: v } });
+  const [refs, setRefs] = useState<Record<string, { clientRef?: string; remarks?: string; invoiceNo?: string }>>({});
+  const setRef = (code: string, k: 'clientRef' | 'remarks' | 'invoiceNo', v: string) => setRefs({ ...refs, [code]: { ...refs[code], [k]: v } });
   const [adjFor, setAdjFor] = useState<string | null>(null);
   const [adjForm, setAdjForm] = useState<Adj>({ type: 'Late fee', reason: '', amount: 0 });
   const [edit, setEdit] = useState<{ line: InvoiceLine; v: Corr } | null>(null);
@@ -131,8 +131,14 @@ export function BillingRunPage() {
   const cycles = String(setting('fin.billing_cycles') ?? 'Weekly,Monthly').split(',').map((s) => s.trim()).filter((s) => s === 'Weekly' || s === 'Monthly');
   const drafts = preview.data?.drafts ?? [];
   const periodDays = preview.data?.periodDays ?? 7;
-  const reset = (x: Partial<typeof p>) => { setP({ ...p, ...x }); setRun(false); setAdj({}); setCorr({}); setSkip({}); setRefs({}); };
+  const reset = (x: Partial<typeof p>) => { setP({ ...p, ...x }); setRun(false); setAdj({}); setCorr({}); setSkip({}); setRefs({}); setTriedFinalize(false); };
   const selected = drafts.filter((d) => !skip[d.clientCode] && !d.conflictInvoiceNo);
+  // Designer Fix List M10 / Delbros decision 4: the invoice number is typed from the BIR-registered invoice booklet, one per selected draft.
+  const typedNo = (code: string) => (refs[code]?.invoiceNo ?? '').replace(/\s+/g, '').toUpperCase();
+  const noMissing = selected.filter((d) => !typedNo(d.clientCode));
+  const noDupe = (code: string) => !!typedNo(code) && selected.filter((d) => typedNo(d.clientCode) === typedNo(code)).length > 1;
+  const [triedFinalize, setTriedFinalize] = useState(false);
+  const finalizeErr = (code: string) => fieldError(finalize.error, code);
   const finalize = useAction(() => api.billing.finalize({ ...p, clients: selected.map((d) => d.clientCode), adjustments: adj, corrections: corr, refs }), { success: (r) => `${r.invoices.length} invoice(s) finalized in ${r.batchNo} and sent — Billing Completion notices queued`, onSuccess: () => nav('/billing/invoices') });
   const linesOf = (d: (typeof drafts)[number]) => d.lines.map((l) => (corr[l.id] ? { ...l, days: corr[l.id].days, rate: corr[l.id].rate, amount: round2(corr[l.id].days * corr[l.id].rate), originalDays: l.days, originalRate: l.rate, reason: corr[l.id].reason, by: user?.userId } : l));
   const totalsOf = (d: (typeof drafts)[number]) => {
@@ -183,7 +189,7 @@ export function BillingRunPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
                   <div className="flex items-start gap-3">
                     <Checkbox label="" aria-label={`Select ${d.clientName}`} checked={!off && !d.conflictInvoiceNo} disabled={!!d.conflictInvoiceNo} onChange={(e) => { const s = { ...skip }; if (e.target.checked) delete s[d.clientCode]; else s[d.clientCode] = 'unselect'; setSkip(s); }} />
-                    <div><p className="font-semibold">{d.clientName} {d.clientStatus === 'Hold' && <Badge tone="danger" className="ml-1">credit hold — billed &amp; flagged</Badge>}</p><p className="text-xs text-muted">{d.clientCode} · Draft · {d.branchCode}{!d.conflictInvoiceNo && !off && <> · invoice no. on finalize ≈ <span className="font-mono">{d.invoiceNoPreview}</span></>}</p></div>
+                    <div><p className="font-semibold">{d.clientName} {d.clientStatus === 'Hold' && <Badge tone="danger" className="ml-1">credit hold — billed &amp; flagged</Badge>}</p><p className="text-xs text-muted">{d.clientCode} · Draft · {d.branchCode}{!d.conflictInvoiceNo && !off && (typedNo(d.clientCode) ? <> · invoice no. <span className="font-mono">{typedNo(d.clientCode)}</span></> : <> · invoice no. not entered yet</>)}</p></div>
                   </div>
                   <div className="text-right"><p className="text-xs text-muted">Total incl. VAT</p><p className="text-lg font-bold tabular">{formatPhp(t.total)}</p></div>
                 </div>
@@ -197,7 +203,11 @@ export function BillingRunPage() {
                   { label: 'VAT status', value: <>{d.vatStatus ?? 'VAT-registered'}{d.vatStatus && d.vatStatus !== 'VAT-registered' && <span className="text-xs text-warning"> — VAT treatment <Pending /></span>}</> },
                   { label: 'Withholding tax (EWT)', value: <span className="text-xs font-normal text-muted">Not deducted on the invoice — the client withholds it on payment and sends BIR 2307; it is then credited with a withholding-tax credit memo. Showing an EWT line on the invoice <Pending /></span> },
                 ]} />
-                  <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                  <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                    <Input label="Invoice no. (from the invoice booklet)" required={!off && !d.conflictInvoiceNo} disabled={!!off || !!d.conflictInvoiceNo} value={refs[d.clientCode]?.invoiceNo ?? ''} onChange={(e) => setRef(d.clientCode, 'invoiceNo', e.target.value)}
+                      placeholder="Number printed on the BIR invoice form" className="font-mono"
+                      hint={d.lastInvoiceNo ? `Last issued for ${d.branchCode}: ${d.lastInvoiceNo}` : 'Typed by Accounting — not generated by the system'}
+                      error={off || d.conflictInvoiceNo ? undefined : finalizeErr(d.clientCode) ?? (noDupe(d.clientCode) ? 'Same number as another draft' : triedFinalize && !typedNo(d.clientCode) ? 'Required' : undefined)} />
                     <Input label="Client PO / reference" value={refs[d.clientCode]?.clientRef ?? ''} onChange={(e) => setRef(d.clientCode, 'clientRef', e.target.value)} placeholder="e.g. PO-ABC-2026-118 (optional)" hint="Printed on the invoice" />
                     <Input label="Remarks" value={refs[d.clientCode]?.remarks ?? ''} onChange={(e) => setRef(d.clientCode, 'remarks', e.target.value)} placeholder="e.g. per contract amendment no. 2 (optional)" hint="Printed on the invoice" />
                   </div></div>
@@ -236,7 +246,7 @@ export function BillingRunPage() {
           {drafts.length > 0 && (
             <>
               <Banner tone="info" title="What “Finalize & send” does">
-                <p>1. Assigns invoice numbers to the {selected.length} selected draft(s) under one billing batch; discarded or unselected drafts are not billed and can be re-run.</p>
+                <p>1. Issues the {selected.length} selected draft(s) under one billing batch with the invoice numbers you typed from the invoice booklet (each number can be used once); discarded or unselected drafts are not billed and can be re-run.</p>
                 <p>2. Emails each client its invoice copy (PDF) at the e-billing address and sends the Billing Completion notice to Accounting, Credit &amp; Collection and Sales.</p>
                 <p>3. The invoices appear in the <Link className="underline" to="/billing/invoices">Invoice list</Link> as Sent; corrections and adjustments are written to the audit trail.</p>
               </Banner>
@@ -246,8 +256,10 @@ export function BillingRunPage() {
                   <span className="flex gap-5 tabular"><span><span className="text-muted">Subtotal</span> {formatPhp(s('subtotal'))}</span><span><span className="text-muted">VAT</span> {formatPhp(s('vat'))}</span><span className="font-bold">Total incl. VAT {formatPhp(s('total'))}</span></span>
                 </div></Card>); })()}
               <div className="flex items-center justify-end gap-3">
-                {finalize.error && <span className="text-sm text-danger">{errMessage(finalize.error)}</span>}
-                <Button size="lg" icon={<FileCheck2 className="size-4" />} loading={finalize.isPending} disabled={preview.data.exceptions.length > 0 || !selected.length} onClick={() => finalize.mutate(undefined)}>Finalize &amp; send {selected.length} invoice(s)</Button>
+                {finalize.error ? <span className="text-sm text-danger">{errMessage(finalize.error)}</span>
+                  : triedFinalize && noMissing.length > 0 && <span className="text-sm text-danger">Enter the invoice number for {noMissing.map((d) => d.clientName).join(', ')}</span>}
+                <Button size="lg" icon={<FileCheck2 className="size-4" />} loading={finalize.isPending} disabled={preview.data.exceptions.length > 0 || !selected.length}
+                  onClick={() => { setTriedFinalize(true); if (!noMissing.length && !selected.some((d) => noDupe(d.clientCode))) finalize.mutate(undefined); }}>Finalize &amp; send {selected.length} invoice(s)</Button>
               </div>
             </>
           )}
@@ -281,7 +293,7 @@ export function BillingRunPage() {
       </Modal>
       {printDraft && (
         <PrintPreview open onClose={() => setPrintFor(null)} title={`Draft invoice — ${printDraft.clientName}`}>
-          <InvoiceDocument inv={{ ...printDraft, ...totalsOf(printDraft), invoiceNo: '(assigned on finalize)', periodStart: p.periodStart, periodEnd: p.periodEnd, billType: 'Lease', batchNo: preview.data?.batchNo, clientRef: refs[printDraft.clientCode]?.clientRef, remarks: refs[printDraft.clientCode]?.remarks, lines: [...linesOf(printDraft), ...(adj[printDraft.clientCode] ?? []).map((a, i) => ({ id: `a${i}`, lineType: 'Adjustment' as const, description: `${a.type} — ${a.reason}`, amount: a.amount }))] }}
+          <InvoiceDocument inv={{ ...printDraft, ...totalsOf(printDraft), invoiceNo: typedNo(printDraft.clientCode) || '(enter the booklet number)', periodStart: p.periodStart, periodEnd: p.periodEnd, billType: 'Lease', batchNo: preview.data?.batchNo, clientRef: refs[printDraft.clientCode]?.clientRef, remarks: refs[printDraft.clientCode]?.remarks, lines: [...linesOf(printDraft), ...(adj[printDraft.clientCode] ?? []).map((a, i) => ({ id: `a${i}`, lineType: 'Adjustment' as const, description: `${a.type} — ${a.reason}`, amount: a.amount }))] }}
             client={ref?.clients.find((c) => c.clientCode === printDraft.clientCode)} copy="DRAFT – NOT FOR CLIENT" watermark="DRAFT" instructions={String(setting('fin.payment_instructions') ?? '')} preparedBy={userName(user?.userId)} eqName={eqName} />
         </PrintPreview>
       )}
@@ -374,6 +386,10 @@ export function InvoiceDetailPage() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const cancel = useAction(() => api.billing.cancelInvoice(no, cancelReason), { success: `${no} cancelled`, onSuccess: () => { setCancelOpen(false); data.refetch(); } });
+  // Designer Fix List M10 / Delbros decision 4: the booklet invoice number is editable until a receipt, credit or memo refers to it.
+  const nav = useNavigate();
+  const [renum, setRenum] = useState<{ no: string; reason: string } | null>(null);
+  const changeNo = useAction(() => api.billing.changeInvoiceNo(no, renum!.no, renum!.reason), { success: (n) => `Invoice number changed to ${n}`, onSuccess: (n) => { setRenum(null); nav(`/billing/invoices/${n}`, { replace: true }); } });
   // Review 1.2: the invoice list row icons open the PDF preview (?print=1) or the resend dialog (?resend=1) directly.
   const [qs, setQs] = useSearchParams();
   useEffect(() => { if (!data.data) return; if (qs.get('print') === '1') { setReprint(undefined); setPrint(true); setQs({}, { replace: true }); } else if (qs.get('resend') === '1') { setResend(true); setQs({}, { replace: true }); } }, [data.data, qs, setQs]);
@@ -391,8 +407,17 @@ export function InvoiceDetailPage() {
           {can('fin.invoice', 'edit') && i.payment !== 'Cancelled' && <Button variant="secondary" icon={<Mail className="size-4" />} onClick={() => setResend(true)}>Resend</Button>}
           {can('fin.memo', 'add') && open && <Link to={`/billing/memos?new=1&client=${i.clientCode}&invoice=${i.invoiceNo}`}><Button variant="secondary">Issue credit / debit memo</Button></Link>}
           {can('fin.receipt', 'add') && open && <Link to={`/billing/receipts?new=1&client=${i.clientCode}&invoice=${i.invoiceNo}`}><Button>Record payment</Button></Link>}
+          {can('fin.billing', 'approve') && i.numberEditable && <Button variant="secondary" icon={<Pencil className="size-4" />} onClick={() => setRenum({ no: i.invoiceNo, reason: '' })}>Correct invoice no.</Button>}
           {can('fin.billing', 'approve') && i.payment !== 'Cancelled' && i.amountPaid === 0 && !(i.credited ?? 0) && !i.pendingClearance && <Button variant="danger" onClick={() => { setCancelReason(''); setCancelOpen(true); }}>Cancel invoice</Button>}
         </>} />
+      <Modal open={!!renum} onClose={() => setRenum(null)} title={`Correct invoice no. ${i.invoiceNo}`} description="Use the number printed on the BIR invoice form. Allowed until a receipt, credit or memo refers to this invoice; the old number and the reason stay in the history and audit trail."
+        footer={<><Button variant="secondary" onClick={() => setRenum(null)}>Keep number</Button><Button loading={changeNo.isPending} disabled={!renum?.no.trim() || !renum?.reason.trim()} onClick={() => changeNo.mutate(undefined)}>Save number</Button></>}>
+        {renum && <Stack>
+          <Input label="Invoice no. (from the invoice booklet)" required className="font-mono" value={renum.no} onChange={(e) => setRenum({ ...renum, no: e.target.value })} error={fieldError(changeNo.error, 'invoiceNo')} />
+          <Textarea label="Reason" required value={renum.reason} onChange={(e) => setRenum({ ...renum, reason: e.target.value })} placeholder="e.g. Typed 0457 instead of 0475 from the booklet" />
+          {changeNo.error && !fieldError(changeNo.error, 'invoiceNo') && <Banner tone="danger">{errMessage(changeNo.error)}</Banner>}
+        </Stack>}
+      </Modal>
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title={`Cancel ${i.invoiceNo}`} description="Only an invoice with no payments or credits can be cancelled; the reason is shown on the invoice list and kept in the audit trail."
         footer={<><Button variant="secondary" onClick={() => setCancelOpen(false)}>Keep invoice</Button><Button variant="danger" loading={cancel.isPending} disabled={!cancelReason.trim()} onClick={() => cancel.mutate(undefined)}>Cancel invoice</Button></>}>
         <Textarea label="Reason for cancellation" required value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="e.g. Duplicate of INV-MNL-00001102 (same client and period)" />

@@ -64,7 +64,9 @@ export const NAV: NavGroup[] = [
       { to: '/inventory/transactions', label: 'Stock Transactions', icon: ArrowLeftRight, perm: 'inv.txn', screen: 'SCR-28' },
     ],
   },
-  { label: 'Procurement', items: [{ to: '/procurement', label: 'PR / PO / RR / RFP', icon: ShoppingCart, perm: 'prc.pr|prc.po|prc.rr', screen: 'SCR-30–32' }] },
+  { label: 'Procurement', items: [{ to: '/procurement', label: 'PR / PO / RR / RFP', icon: ShoppingCart, perm: 'prc.pr|prc.po|prc.rr', screen: 'SCR-30–32' },
+    // Delbros decision 7: Procurement maintains the vendor / supplier records (and their vendor portal access) itself.
+    { to: '/admin/master?tab=vendors', label: 'Vendors & suppliers', icon: Database, perm: 'prc.vendor', screen: 'SUP-06' }] },
   {
     label: 'Compliance', items: [
       { to: '/regulatory', label: 'Registrations', icon: BadgeCheck, perm: 'reg.registration', screen: 'SCR-42' },

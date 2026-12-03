@@ -30,6 +30,13 @@ export function me() {
 }
 export const session = () => current;
 
+/** Any one of the resources is enough (e.g. vendor records: admin.masterdata or prc.vendor). */
+export function requirePermAny(resources: string[], action: Action = 'view') {
+  const u = me();
+  if (u.realm !== 'INTERNAL') throw new ApiError('FORBIDDEN', 'Not available in the portal.', 403);
+  if (!resources.some((r) => can(u.grants, r, action))) throw new ApiError('FORBIDDEN', `You do not have ${action} permission on ${resources.join(' or ')}.`, 403);
+  return u;
+}
 export function requirePerm(resource: string, action: Action = 'view') {
   const u = me();
   if (u.realm !== 'INTERNAL') throw new ApiError('FORBIDDEN', 'Not available in the portal.', 403);

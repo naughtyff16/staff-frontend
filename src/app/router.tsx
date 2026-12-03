@@ -60,7 +60,7 @@ export const router = createBrowserRouter([
       page('admin/users', 'admin.users', admin, 'UsersPage'),
       page('admin/audit', 'admin.audit', admin, 'AuditPage'),
       page('admin/settings', 'admin.settings', admin, 'SettingsPage'),
-      page('admin/master', 'admin.masterdata', admin, 'MasterDataPage'),
+      page('admin/master', 'admin.masterdata|prc.vendor', admin, 'MasterDataPage'),
       page('admin/notifications', 'not.rules', inbox, 'NotificationRulesPage'),
       // M02 Clients
       page('clients', 'clients.client', clients, 'ClientListPage'),

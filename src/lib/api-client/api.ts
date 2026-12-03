@@ -8,7 +8,7 @@ import {
   type EwalletCategory, type EwalletTxn, nextCollectionStage,
 } from '../shared';
 import {
-  ApiError, audit, canActOn, db, decide, delay, inScope, me, nextNo, notify, onWorkflowDone, persist, requirePerm, session, setSession,
+  ApiError, audit, canActOn, db, decide, delay, inScope, me, nextNo, notify, onWorkflowDone, persist, requirePerm, requirePermAny, session, setSession,
   settings, startWorkflow, uid,
 } from './core';
 import { resetDb } from './db';
@@ -320,6 +320,12 @@ const creditTermOf = (i: Invoice) => i.creditTermDays ?? db.contracts.find((c) =
 /** Legacy rows without a status: an OR was issued; a bare PR is still provisional. */
 const receiptStatusOf = (r: Receipt): ReceiptStatus => r.status ?? (r.type === 'OR' ? 'OR Issued' : 'Provisional');
 /** Amount on Provisional Receipts awaiting Treasury clearance (not yet posted to the invoice). */
+/** Designer Fix List M10: booklet invoice numbers — spaces removed, upper-cased; 3–30 letters, digits, '-' or '/'; never reused. */
+const normInvoiceNo = (v?: string) => (v ?? '').replace(/\s+/g, '').toUpperCase();
+const invoiceNoError = (no: string) => !no ? 'Required' : !/^[A-Z0-9][A-Z0-9/-]{2,29}$/.test(no) ? 'Use 3–30 letters, digits, - or /' : db.invoices.some((i) => i.invoiceNo === no) ? `${no} is already used` : undefined;
+/** The number can be corrected only while nothing refers to the invoice (no payment, credit, receipt or memo). */
+const invoiceNoChangeable = (i: Invoice) => i.status !== 'Cancelled' && !(i.amountPaid > 0) && !((i.credited ?? 0) > 0)
+  && !db.receipts.some((r) => r.applications.some((a) => a.invoiceNo === i.invoiceNo)) && !db.memos.some((m) => m.referenceInvoiceNo === i.invoiceNo || m.appliedTo === i.invoiceNo);
 const pendingClearanceOf = (invoiceNo: string) => round2(db.receipts.filter((r) => receiptStatusOf(r) === 'Provisional').reduce((a, r) => a + r.applications.filter((x) => x.invoiceNo === invoiceNo).reduce((b, x) => b + x.amount, 0), 0));
 /** DBL-CNC-008 client credit: unapplied remainders on issued ORs + approved credit memos not yet applied to an invoice. */
 const clientCreditOf = (code: string) => round2(db.receipts.filter((r) => r.clientCode === code && receiptStatusOf(r) === 'OR Issued' && r.purpose !== 'E-wallet funding').reduce((a, r) => a + r.unapplied, 0)
@@ -700,7 +706,8 @@ export const api = {
       });
     },
     async masterData() {
-      requirePerm('admin.masterdata'); applyAdminSeed(db);
+      // Delbros decision 7 (02-Dec-2026): Procurement (prc.vendor) also opens Master data, for the Vendors tab.
+      requirePermAny(['admin.masterdata', 'prc.vendor']); applyAdminSeed(db);
       return tx(() => ({
         branches: db.branches.map((b) => ({ ...b, usage: db.chassis.filter((c) => c.branchCode === b.code).length, warehouses: (db.warehouses ?? []).filter((w) => w.branchCode === b.code).map((w) => w.code) })),
         equipmentTypes: db.equipmentTypes.map((e) => ({ ...e, usage: db.chassis.filter((c) => c.chassisType === e.code).length, contracts: db.contracts.filter((c) => c.rates.some((r) => r.equipmentType === e.code && r.dailyRate > 0)).length })),
@@ -711,7 +718,8 @@ export const api = {
     },
     /** SUP-06 add / edit (audited; edits need a reason). Records are never deleted — see setMasterActive. */
     async saveMaster(kind: MasterKind, record: Record<string, unknown>, isNew: boolean, reason?: string) {
-      requirePerm('admin.masterdata', isNew ? 'add' : 'edit');
+      // Delbros decision 7: vendor / supplier records are editable by the Delbros team — Procurement (prc.vendor) as well as System Admin.
+      if (kind === 'vendor') requirePermAny(['admin.masterdata', 'prc.vendor'], isNew ? 'add' : 'edit'); else requirePerm('admin.masterdata', isNew ? 'add' : 'edit');
       if (!isNew && !reason?.trim()) throw new ApiError('VALIDATION_FAILED', 'A reason is required when changing master data.', 422, { reason: 'Required' });
       return tx(() => {
         const { list, key } = masterRef(kind);
@@ -2902,7 +2910,7 @@ export const api = {
     async invoice(no: string) {
       return tx(() => { const i = db.invoices.find((x) => x.invoiceNo === no); if (!i) throw new ApiError('NOT_FOUND', 'Invoice not found', 404); const u = me(); if (u.realm === 'CLIENT_PORTAL' && i.clientCode !== u.clientCode) throw new ApiError('NOT_FOUND', 'Invoice not found', 404);
         return { ...i, client: clientOf(i.clientCode), contract: db.contracts.find((c) => c.contractNo === i.contractNo), payment: paymentStatus(i), balance: balance(i), invoiceDate: invoiceDateOf(i), creditTermDays: creditTermOf(i),
-          branchName: db.branches.find((b) => b.code === i.branchCode)?.name ?? i.branchCode, pendingClearance: pendingClearanceOf(no), clientCredit: clientCreditOf(i.clientCode),
+          branchName: db.branches.find((b) => b.code === i.branchCode)?.name ?? i.branchCode, pendingClearance: pendingClearanceOf(no), clientCredit: clientCreditOf(i.clientCode), numberEditable: invoiceNoChangeable(i) /* M10 */,
           receipts: db.receipts.filter((r) => r.applications.some((a) => a.invoiceNo === no)).map((r) => ({ ...r, status: receiptStatusOf(r) })),
           memos: db.memos.filter((m) => m.referenceInvoiceNo === no || m.appliedTo === no),
           history: [...(i.history ?? [])].map((h) => ({ ...h, byName: billingUser(h.by) })),
@@ -2919,6 +2927,28 @@ export const api = {
         i.sentTo = addr; i.sentAt = nowIso(); (i.history ??= []).push({ at: i.sentAt, by: me().userId, action: 'Resent', note: `Invoice copy emailed to ${addr}` });
         notify('billing.completed', `Invoice ${no} re-sent`, `${c?.clientName} · copy emailed to ${addr}`, { clientCode: i.clientCode, aeUserId: c?.aeAssigned, link: `/billing/invoices/${no}` });
         audit('invoice.resent', 'invoice', no, { sentTo: addr }); return i.sentAt;
+      });
+    },
+    /**
+     * Designer Fix List M10 / Delbros decision 4: the invoice number is editable. Accounting can correct a mistyped booklet number, with a
+     * reason, while nothing refers to the invoice yet (no receipts, credits or memos); the old number stays in the history and audit trail.
+     */
+    async changeInvoiceNo(no: string, newNo: string, reason: string) {
+      requirePerm('fin.billing', 'approve');
+      return tx(() => {
+        const i = db.invoices.find((x) => x.invoiceNo === no); if (!i) throw new ApiError('NOT_FOUND', 'Invoice not found', 404);
+        const next = normInvoiceNo(newNo);
+        const f: Record<string, string> = {};
+        const e = next === no ? 'Same as the current number' : invoiceNoError(next); if (e) f.invoiceNo = e;
+        if (!reason.trim()) f.reason = 'Required';
+        if (Object.keys(f).length) throw new ApiError('VALIDATION_FAILED', 'Please correct the highlighted fields.', 422, f);
+        if (i.status === 'Cancelled') throw new ApiError('INVALID_STATE', 'A cancelled invoice keeps its number.', 409);
+        if (!invoiceNoChangeable(i))
+          throw new ApiError('INVALID_STATE', `${no} already has receipts, credits or memos, so its number can no longer be changed — correct it with a credit memo and a new invoice instead.`, 409);
+        const at = nowIso(); i.invoiceNo = next;
+        (i.history ??= []).push({ at, by: me().userId, action: 'Invoice no. corrected', note: `${no} → ${next}: ${reason.trim()}` });
+        db.notifications.forEach((n) => { if (n.link === `/billing/invoices/${no}`) n.link = `/billing/invoices/${next}`; });
+        audit('invoice.number_changed', 'invoice', next, { invoiceNo: next }, reason.trim(), { invoiceNo: no }); persist(); return next;
       });
     },
     /** Review 1.1: cancel an unpaid invoice with a mandatory reason (e.g. to clear a billing batch conflict); paid / credited invoices need a credit memo instead. */
@@ -2991,15 +3021,16 @@ export const api = {
             reason: d.clientStatus === 'Draft' ? 'Not yet accredited — no units on hire' : d.clientStatus === 'Blacklist' ? 'Blacklisted — no units on hire' : 'No units on hire and no billable activity in this period' })),
         ];
         const batchNo = `BB-${input.periodEnd.replace(/-/g, '')}-${input.cycle === 'Monthly' ? 'M' : 'W'}${input.branch || 'ALL'} (proposed)`;
-        // Review 1.2: invoice number preview (the shared INV counter, in draft order) and who generated the run, when.
+        // Designer Fix List M10 / Delbros decision 4 (02-Dec-2026): Accounting types the invoice number from the BIR-registered invoice
+        // booklet — the system no longer generates it. The preview only shows the last number issued for the branch, as a guide.
         const kept = drafts.filter((d) => d.lines.length);
-        const inv0 = db.seq.INV ?? 0;
-        return { drafts: kept.map((d, k) => ({ ...d, invoiceNoPreview: `INV-${d.branchCode}-${String(inv0 + k + 1).padStart(8, '0')}` })), exceptions, skipped, batchNo, periodDays: periodDays(input.periodStart, input.periodEnd),
+        const lastNoOf = (branch: string) => db.invoices.filter((i) => i.branchCode === branch && i.billType === 'Lease').sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))[0]?.invoiceNo;
+        return { drafts: kept.map((d) => ({ ...d, lastInvoiceNo: lastNoOf(d.branchCode) })), exceptions, skipped, batchNo, periodDays: periodDays(input.periodStart, input.periodEnd),
           generatedBy: billingUser(me().userId), generatedAt: nowIso() };
       });
     },
     async finalize(input: { cycle: 'Weekly' | 'Monthly'; periodStart: string; periodEnd: string; branch?: string; clients?: string[];
-      adjustments: Record<string, { type?: string; amount: number; reason: string; evidence?: string }[]>; corrections?: Record<string, { days: number; rate: number; reason: string }>; refs?: Record<string, { clientRef?: string; remarks?: string }> }) {
+      adjustments: Record<string, { type?: string; amount: number; reason: string; evidence?: string }[]>; corrections?: Record<string, { days: number; rate: number; reason: string }>; refs?: Record<string, { clientRef?: string; remarks?: string; invoiceNo?: string }> }) {
       requirePerm('fin.billing', 'approve');
       const pv = await api.billing.preview(input);
       if (pv.exceptions.length) throw new ApiError('VALIDATION_FAILED', `Cannot finalize — ${pv.exceptions.length} line(s) have missing contract rates.`, 422);
@@ -3007,6 +3038,16 @@ export const api = {
       if (!picked.length) throw new ApiError('VALIDATION_FAILED', 'Select at least one draft invoice to finalize.', 422);
       const clash = picked.find((d) => d.conflictInvoiceNo);
       if (clash) throw new ApiError('BILLING_BATCH_CONFLICT', `Billing batch conflict: ${clash.clientName} is already billed for an overlapping period on ${clash.conflictInvoiceNo}. Discard that draft or cancel the earlier invoice first.`, 409);
+      // Designer Fix List M10: every selected draft needs its booklet invoice number, unique across all invoices and within this run.
+      const typed = picked.map((d) => ({ d, no: normInvoiceNo(input.refs?.[d.clientCode]?.invoiceNo) }));
+      const noErr: Record<string, string> = {};
+      typed.forEach(({ d, no }, k) => {
+        const first = typed.findIndex((x) => x.no === no);
+        const e = invoiceNoError(no) ?? (first < k ? `Same number as ${typed[first].d.clientName}` : undefined);
+        if (e) noErr[d.clientCode] = e;
+      });
+      if (Object.keys(noErr).length)
+        throw new ApiError('VALIDATION_FAILED', `Enter the invoice number from the invoice booklet for each draft — ${picked.filter((d) => noErr[d.clientCode]).map((d) => `${d.clientName}: ${noErr[d.clientCode]}`).join('; ')}.`, 422, noErr);
       await delay(300);
       const thresh = Number(S()['fin.adjustment_approval_threshold'] ?? 5000);
       const batchNo = nextNo('BB', `BB-${input.periodEnd.replace(/-/g, '')}-`, 3);
@@ -3026,12 +3067,12 @@ export const api = {
         lines.push(...adj.map((a) => ({ id: uid(), lineType: (a.type === 'Special billing' ? 'Special' : a.type === 'Late fee' ? 'Penalty' : 'Adjustment') as InvoiceLine['lineType'], description: `${a.type ?? 'Adjustment'} — ${a.reason}`, rateType: 'Fixed — adjustment', amount: a.amount, adjType: a.type, reason: a.reason, evidence: a.evidence, by, at })));
         const totals = invoiceTotals(lines.filter((l) => !l.held).map((l) => l.amount), Number(S()['fin.vat_pct'] ?? 0.12));
         const c = mustClient(d.clientCode);
-        const no = nextNo('INV', `INV-${c.branchCode}-`, 8);
+        const no = typed.find((x) => x.d.clientCode === d.clientCode)!.no; // typed from the BIR invoice booklet (M10)
         db.invoices.unshift({ invoiceNo: no, clientCode: c.clientCode, contractNo: d.contractNo, periodStart: input.periodStart, periodEnd: input.periodEnd, billType: 'Lease', lines, ...totals, amountPaid: 0,
           dueDate: d.dueDate, invoiceDate: d.invoiceDate, creditTermDays: d.creditTermDays, billingCycle: c.billingCycle, batchNo, status: 'Sent', issuedAt: at, branchCode: c.branchCode, printCount: 0,
           clientRef: input.refs?.[d.clientCode]?.clientRef?.trim() || undefined, remarks: input.refs?.[d.clientCode]?.remarks?.trim() || undefined,
           sentTo: c.ebillingEmail, sentAt: at, heldReason: lines.some((l) => l.held) ? `Some lines held pending late-encoding CM approval (BR-05)${lines.find((l) => l.heldMemoNo)?.heldMemoNo ? ` — ${lines.find((l) => l.heldMemoNo)?.heldMemoNo}` : ''}` : undefined,
-          history: [{ at, by, action: 'Finalized', note: `Batch ${batchNo}` }, { at, by: 'system', action: 'Sent', note: `Billing Completion email with invoice copy to ${c.ebillingEmail ?? '(no e-billing email)'}` }] });
+          history: [{ at, by, action: 'Finalized', note: `Batch ${batchNo} · invoice no. entered from the invoice booklet` }, { at, by: 'system', action: 'Sent', note: `Billing Completion email with invoice copy to ${c.ebillingEmail ?? '(no e-billing email)'}` }] });
         lines.filter((l) => l.originalDays != null).forEach((l) => audit('invoice.line.corrected', 'invoice', no, { chassisNo: l.chassisNo, days: l.days, rate: l.rate }, l.reason, { days: l.originalDays, rate: l.originalRate }));
         adj.forEach((a) => audit('invoice.adjustment.added', 'invoice', no, a, a.reason));
         notify('billing.completed', `Invoice ${no} issued`, `${c.clientName} · ₱${totals.total.toLocaleString('en-PH')}`, { clientCode: c.clientCode, aeUserId: c.aeAssigned, link: `/billing/invoices/${no}` });

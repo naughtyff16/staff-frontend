@@ -14,6 +14,18 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    "date": "2026-12-02",
+    "kind": "Fix",
+    "title": "Delbros reply 02-Dec-2026 — invoice number from the BIR invoice booklet (M10); Procurement edits vendors",
+    "why": "Delbros decided the invoice number is typed by Accounting from the BIR-registered invoice booklet and is editable, not system generated (decision 4 / Designer Fix List M10), and that the Delbros team must be able to edit vendor / supplier records (decision 7).",
+    "changes": [
+      "Bill generation: each draft has a required \"Invoice no. (from the invoice booklet)\" field (hint: last number issued for the branch). Finalize refuses a missing, malformed (3–30 letters, digits, - or /), already-used or repeated number; numbers are upper-cased with spaces removed. The INV- counter is no longer used.",
+      "Invoice page: \"Correct invoice no.\" (billing approve permission) with a reason, while no receipt, credit or memo refers to the invoice; the old number stays in the history and audit trail (invoice.number_changed).",
+      "Vendors: Procurement (prc.vendor) opens Master data → Vendors (new menu item \"Vendors & suppliers\" under Procurement) and can add and edit vendor records, including vendor portal access; the other master data tabs stay with System Admin."
+    ],
+    "result": "clientDecisions.test.ts (5 new tests) · 80/80 unit tests · typecheck clean."
+  },
+  {
     "date": "2026-11-30",
     "kind": "Fix",
     "title": "Design review 25-Nov-2026 — Part A designer points (frontend only)",

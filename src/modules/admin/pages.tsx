@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowRight, Check, ChevronRight, Download, Eye, EyeOff, History, Lock, Plus, RotateCcw, Search, ShieldAlert, ShieldCheck, Unlock } from 'lucide-react';
@@ -697,7 +697,10 @@ export function MasterDataPage() {
   const { can } = useAuth();
   const data = useData(['admin', 'master'], () => api.admin.masterData());
   const { branchName, eqName } = useRefLookups();
-  const [tab, setTab] = useState('branches');
+  // Delbros decision 7: a Procurement user (prc.vendor without admin.masterdata) sees only the Vendors tab and can add / edit vendors.
+  const vendorsOnly = !can('admin.masterdata');
+  const [qs] = useSearchParams();
+  const [tab, setTab] = useState(vendorsOnly || qs.get('tab') === 'vendors' ? 'vendors' : 'branches');
   const [st, setSt] = useState('all');
   const [flt, setFlt] = useState('');
   const [listName, setListName] = useState('Axle configuration');
@@ -709,7 +712,7 @@ export function MasterDataPage() {
   const regionOpts = [...new Set((d?.branches ?? []).map((b) => b.region))].map((r) => ({ value: r, label: r }));
   const lists = [...new Set((d?.lists ?? []).map((l) => l.list))];
   const statusSel = <Select aria-label="Status" value={st} onChange={(e) => setSt(e.target.value)} options={[{ value: 'all', label: 'All statuses' }, { value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} wrapperClassName="w-40" />;
-  const add = (kind: MasterKind, rec: Rec = {}, label = 'Add') => can('admin.masterdata', 'add') && <Button icon={<Plus className="size-4" />} onClick={() => setEd({ kind, rec, isNew: true })}>{label}</Button>;
+  const add = (kind: MasterKind, rec: Rec = {}, label = 'Add') => (can('admin.masterdata', 'add') || (kind === 'vendor' && can('prc.vendor', 'add'))) && <Button icon={<Plus className="size-4" />} onClick={() => setEd({ kind, rec, isNew: true })}>{label}</Button>;
   // Primary action sits top-right in the page header (as on other screens), per tab.
   const headerAction = {
     branches: add('branch', { isHeadOffice: false, partsMultiplier: 1, issuesGatePasses: true }, 'Add branch'),
@@ -725,8 +728,9 @@ export function MasterDataPage() {
   const dash = <span className="text-muted">—</span>;
   const vendorName = (id?: string) => d?.vendors.find((v) => v.vendorId === id)?.name;
   const open = (kind: MasterKind) => (r: unknown) => setEd({ kind, rec: r as Rec, isNew: false });
-  const tabs = [{ id: 'branches', label: 'Branches', count: d?.branches.length }, { id: 'warehouses', label: 'Warehouses', count: d?.warehouses.length }, { id: 'eq', label: 'Equipment types', count: d?.equipmentTypes.length },
+  const allTabs = [{ id: 'branches', label: 'Branches', count: d?.branches.length }, { id: 'warehouses', label: 'Warehouses', count: d?.warehouses.length }, { id: 'eq', label: 'Equipment types', count: d?.equipmentTypes.length },
     { id: 'rates', label: 'Rate cards', count: d?.rateCards.filter((r) => !r.validTo).length }, { id: 'parts', label: 'Parts', count: d?.parts.length }, { id: 'vendors', label: 'Vendors', count: d?.vendors.length }, { id: 'lists', label: 'Other lists', count: lists.length }];
+  const tabs = vendorsOnly ? allTabs.filter((t) => t.id === 'vendors') : allTabs;
   const curRate = (e: string, t: ContractType) => d?.rateCards.find((r) => r.equipmentType === e && r.contractType === t && !r.validTo);
   return (
     <>
@@ -895,7 +899,7 @@ function MasterEditor({ kind, rec, isNew, vendorOpts, regionOpts, data, onClose,
   const toggle = useAction((why: string) => api.admin.setMasterActive(kind, String(rec[keyF.k]), !isActive, why, kind === 'list' ? String(rec.list) : undefined), { success: isActive ? 'Deactivated — the record stays viewable and in history' : 'Reactivated', onSuccess: onClose });
   const title = { branch: 'Branch', warehouse: 'Warehouse', equipmentType: 'Equipment type', part: 'Part', vendor: 'Vendor', list: String(rec.list ?? 'List item') }[kind];
   const inUse = Number(rec.usage ?? 0) + Number(rec.contracts ?? 0) + Number(rec.onHand ?? 0) + Number(rec.poCount ?? 0);
-  const canSave = can('admin.masterdata', isNew ? 'add' : 'edit');
+  const canSave = can('admin.masterdata', isNew ? 'add' : 'edit') || (kind === 'vendor' && can('prc.vendor', isNew ? 'add' : 'edit'));
   return (
     <Drawer open onClose={onClose} title={isNew ? `Add ${title.toLowerCase()}` : `${title} ${String(rec[keyF.k])}`} width="max-w-2xl"
       footer={<>{!isNew && can('admin.masterdata', isActive ? 'delete' : 'edit') && <Button variant={isActive ? 'danger' : 'secondary'} className="mr-auto" onClick={() => setDeact(true)}>{isActive ? 'Deactivate' : 'Reactivate'}</Button>}
